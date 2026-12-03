@@ -1,0 +1,9 @@
+{
+  "protocol": 0,
+  "id": "01JB7Y6Q3M8ZC4R5T9V2K1X0AB",
+  "type": "request",
+  "body": {
+    "name": "system.nope",
+    "args": {}
+  }
+}

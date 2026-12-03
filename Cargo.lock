@@ -55,6 +55,11 @@ dependencies = [
 [[package]]
 name = "gaffer-server"
 version = "0.1.0"
+dependencies = [
+ "gaffer-core",
+ "serde_json",
+ "ulid",
+]
 
 [[package]]
 name = "gaffer-sim"

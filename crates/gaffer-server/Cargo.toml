@@ -2,3 +2,8 @@
 name = "gaffer-server"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+gaffer-core = { path = "../gaffer-core" }
+serde_json = "1"
+ulid = { version = "1", features = ["serde"] }
