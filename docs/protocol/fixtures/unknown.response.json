@@ -1,0 +1,13 @@
+{
+  "protocol": 0,
+  "id": "01JB7Y6Q3M8ZC4R5T9V2K1X0AG",
+  "type": "response",
+  "body": {
+    "reply_to": "01JB7Y6Q3M8ZC4R5T9V2K1X0AB",
+    "ok": false,
+    "error": {
+      "code": "unknown_name",
+      "message": "unknown request: system.nope"
+    }
+  }
+}

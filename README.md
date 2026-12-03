@@ -11,12 +11,15 @@ catalog and the network layer. The client lives in its own repository
 
 ## Status
 
-**Initial skeleton (M0).** There is no game logic yet. The only binary exists
-to validate that the workspace builds and runs:
+**Initial skeleton (M0).** There is no game logic yet. The server can speak
+protocol v0 over JSONL and answers `system.ping` and `system.echo`:
 
 ```bash
 cargo run -p gaffer-server
 # Hello, OpenGaffer!
+
+cargo run -p gaffer-server -- --transport=stdio
+# JSONL server on stdin/stdout
 ```
 
 ## Architecture
@@ -61,12 +64,36 @@ cargo build --workspace
 # Start the server
 cargo run -p gaffer-server
 
+# Start the JSONL transport
+cargo run -p gaffer-server -- --transport=stdio
+
 # Tests
 cargo test --workspace
 
 # Formatting and lints
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
+```
+
+## JSONL transport
+
+`--transport=stdio` reads one JSON envelope per line and writes one response
+per line. Protocol v0 currently implements:
+
+- `system.ping` → `{"pong": true}`
+- `system.echo` → returns `args` (development helper)
+
+Try it with the fixtures in [`docs/protocol/fixtures/`](docs/protocol/fixtures/):
+
+```bash
+printf '%s\n' "$(cat docs/protocol/fixtures/ping.request.json)" \
+  | cargo run -q -p gaffer-server -- --transport=stdio
+```
+
+The client can send the same file with:
+
+```bash
+uv run opengaffer --send ../opengaffer-server/docs/protocol/fixtures/ping.request.json
 ```
 
 ## Repository layout
