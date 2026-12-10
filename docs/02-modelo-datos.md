@@ -13,7 +13,24 @@
 5. **Sin CA/PA**: usamos `ability`, `potential` y `confidence` propios.
 6. **Nada de campos creativos de SI**: nuestra taxonomía de atributos.
 
-## Catálogo (referencia, versionado)
+## Almacenamiento (PostgreSQL)
+
+Una sola base PostgreSQL con tres esquemas:
+
+- `control`: cuentas, sesiones, mundos y leases.
+- `catalog`: referencia inmutable y versionada (geografía, clubes, personas,
+  ratings y reglas).
+- `world`: estado mutable por mundo, indexado por `world_id` (temporadas,
+  fixtures, resultados, tablas, contratos, finanzas, comandos, eventos y
+  snapshots).
+
+Las reglas de competición viven en `catalog.rule_sets` como filas **JSONB
+versionadas e inmutables al publicarse**. Un mundo las pinea/copia en
+`world.world_rule_sets`, y cada `world.competition_editions` referencia ese
+ruleset pineado. Una actualización crea una nueva versión que aplica a ediciones
+futuras, no a las que ya corren.
+
+## Catálogo (referencia, versionado, esquema `catalog`)
 
 ### Geografía y competiciones
 
@@ -23,10 +40,9 @@ confederations(id, uuid, name, code)
 regions(id, uuid, nation_id, name)
 competitions(id, uuid, nation_id, name, short_name, tier, type,
              format, parent_id, logo_asset_id NULL)
-competition_rules(competition_id, version, teams, rounds, points_win,
-                  points_draw, relegation_slots, promotion_slots,
-                  playoff_teams, split, prize_pool, tv_money, source,
-                  confidence, updated_at)
+rule_sets(id, competition_id, version, schema_version, engine_version,
+          rules_json, rules_hash, status, created_at, published_at)
+  -- reglas de competición como JSONB versionado (published = inmutable)
 ```
 
 ### Clubes y personas
@@ -88,13 +104,17 @@ attribute_evidence(id, person_id, attribute_id, source_id, raw_value,
                    metric, season, minutes, notes)
 ```
 
-## Mundo (estado mutable)
+## Mundo (estado mutable, esquema `world`, por `world_id`)
 
 ```
 worlds(id, uuid, name, status, catalog_version, ruleset_version,
        engine_version, schema_version, seed, pace, min_managers,
        late_join, ai_policy, public, created_at)
 world_config(world_id, key, value)
+world_rule_sets(world_id, id, source_rule_set_id, rules_json, rules_hash,
+                schema_version, engine_version, created_at)
+competition_editions(world_id, id, competition_id, name, ruleset_id,
+                     starts_on, ends_on, created_at)
 seats(world_id, club_id, manager_id NULL, status, claimed_at, version)
 accounts(id, uuid, email, display_name, password_hash, created_at)
 managers(id, uuid, account_id, world_id, display_name, reputation)
@@ -140,7 +160,8 @@ sessions(world_id, id, account_id, token_hash, expires_at, last_seq)
 
 ## Versionado y migraciones
 
-- `schema_meta(schema_version)` en cada DB.
+- `schema_version` versiona el esquema de la base única; `gaffer-db` aplica las
+  migraciones de sqlx.
 - Migraciones numeradas, idempotentes, con `up` explícito.
 - Si el save es más nuevo que el binario: rechazar con mensaje claro.
 - `catalog_version` se guarda como string + checksum; el mundo no se actualiza
@@ -185,6 +206,6 @@ CREATE TABLE player_attributes (
 - [ ] Define la taxonomía de atributos (códigos, grupos, escala).
 - [ ] Escribe las migraciones del catálogo y del mundo.
 - [ ] Implementa el mapeo `entity_external_ids`.
-- [ ] Decide qué tablas van en la DB del mundo y cuáles en el catálogo.
+- [ ] Ubica cada tabla en el esquema correcto (`control`, `catalog`, `world`).
 - [ ] Agrega constraints de unicidad e índices de consulta.
 - [ ] Documenta el formato de data pack y su checksum.

@@ -1,0 +1,182 @@
+//! PostgreSQL infrastructure for OpenGaffer.
+
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+
+mod repo;
+
+pub use repo::{
+    CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
+    World, WorldRuleSet,
+};
+
+/// Errors produced by the database layer.
+#[derive(Debug, thiserror::Error)]
+pub enum DbError {
+    /// `DATABASE_URL` is not present in the environment.
+    #[error("DATABASE_URL is not set")]
+    MissingDatabaseUrl,
+
+    /// A requested row does not exist (or is not in the required state).
+    #[error("{entity} not found: {id}")]
+    NotFound {
+        /// Kind of row that was requested, e.g. `published rule set`.
+        entity: &'static str,
+        /// Identifier that could not be resolved.
+        id: String,
+    },
+
+    /// A query or connection failed.
+    #[error(transparent)]
+    Sqlx(#[from] sqlx::Error),
+
+    /// A migration failed.
+    #[error(transparent)]
+    Migrate(#[from] sqlx::migrate::MigrateError),
+}
+
+/// Thin wrapper around a PostgreSQL connection pool.
+#[derive(Clone)]
+pub struct Database {
+    pool: PgPool,
+}
+
+impl Database {
+    /// Connects to PostgreSQL using a connection URL.
+    pub async fn connect(database_url: &str) -> Result<Self, DbError> {
+        let pool = PgPoolOptions::new()
+            .max_connections(5)
+            .connect(database_url)
+            .await?;
+
+        Ok(Self { pool })
+    }
+
+    /// Connects using `DATABASE_URL`.
+    pub async fn connect_from_env() -> Result<Self, DbError> {
+        let url = std::env::var("DATABASE_URL").map_err(|_| DbError::MissingDatabaseUrl)?;
+        Self::connect(&url).await
+    }
+
+    /// Builds a `Database` from an existing pool. Useful in tests.
+    pub fn from_pool(pool: PgPool) -> Self {
+        Self { pool }
+    }
+
+    /// Applies every embedded migration.
+    pub async fn migrate(&self) -> Result<(), DbError> {
+        sqlx::migrate!("./migrations").run(&self.pool).await?;
+        Ok(())
+    }
+
+    /// Checks that the connection is alive.
+    pub async fn ping(&self) -> Result<(), DbError> {
+        sqlx::query_scalar::<_, i32>("SELECT 1")
+            .fetch_one(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// Returns the underlying pool.
+    pub fn pool(&self) -> &PgPool {
+        &self.pool
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sqlx::PgPool;
+
+    const WORLD: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AB";
+    const RULE_SET: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AC";
+    const COMPETITION: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AD";
+    const WORLD_RULE_SET: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AE";
+    const EDITION: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AF";
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn migrations_create_the_core_schemas_and_tables(pool: PgPool) {
+        let schemas: i64 = sqlx::query_scalar(
+            "SELECT count(*)
+             FROM information_schema.schemata
+             WHERE schema_name IN ('control', 'catalog', 'world')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        let tables: i64 = sqlx::query_scalar(
+            "SELECT count(*)
+             FROM information_schema.tables
+             WHERE table_schema IN ('control', 'catalog', 'world')",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(schemas, 3);
+        assert_eq!(tables, 7);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn a_world_can_pin_a_versioned_rule_set(pool: PgPool) {
+        sqlx::query("INSERT INTO control.worlds (id, name, status) VALUES ($1, 'Test', 'lobby')")
+            .bind(WORLD)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        sqlx::query(
+            "INSERT INTO catalog.rule_sets
+             (id, competition_id, version, schema_version, engine_version, rules_json, rules_hash, status)
+             VALUES ($1, $2, 1, 1, 1, $3::jsonb, 'hash', 'published')",
+        )
+        .bind(RULE_SET)
+        .bind(COMPETITION)
+        .bind(r#"{"format":"league"}"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO world.world_rule_sets
+             (world_id, id, source_rule_set_id, rules_json, rules_hash, schema_version, engine_version)
+             VALUES ($1, $2, $3, $4::jsonb, 'hash', 1, 1)",
+        )
+        .bind(WORLD)
+        .bind(WORLD_RULE_SET)
+        .bind(RULE_SET)
+        .bind(r#"{"format":"league"}"#)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO world.competition_editions
+             (world_id, id, competition_id, name, ruleset_id)
+             VALUES ($1, $2, $3, 'Apertura 2026', $4)",
+        )
+        .bind(WORLD)
+        .bind(EDITION)
+        .bind(COMPETITION)
+        .bind(WORLD_RULE_SET)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let name: String = sqlx::query_scalar(
+            "SELECT edition.name
+             FROM world.competition_editions edition
+             JOIN world.world_rule_sets ruleset
+               ON ruleset.world_id = edition.world_id
+              AND ruleset.id = edition.ruleset_id
+             WHERE edition.world_id = $1 AND edition.id = $2",
+        )
+        .bind(WORLD)
+        .bind(EDITION)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        assert_eq!(name, "Apertura 2026");
+    }
+}

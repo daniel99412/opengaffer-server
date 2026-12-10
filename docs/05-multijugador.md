@@ -94,7 +94,8 @@ Así el que llega no hereda un desastre.
   con el estado actual.
 - **Transacción única**: estado + journal + audit + command_log; commit antes
   de responder.
-- **Un solo escritor**: actor por mundo + `flock`; SQLite en red prohibido.
+- **Un solo escritor**: actor por mundo + advisory lock de Postgres
+  (`pg_advisory_xact_lock`) o lease; los comandos se serializan por `world_id`.
 
 ## Matriz de fallas
 
@@ -132,4 +133,5 @@ Así el que llega no hereda un desastre.
 - Host se cae: takeover y continúa sin duplicar.
 - 100 reconexiones: mismo `state_digest`.
 - 50 reenvíos del mismo `command_id`: un solo efecto.
-- Crash con `.db` + `-wal`: recuperación correcta.
+- Crash con transacción Postgres a medias + reinicio: recuperación correcta
+  (rollback y replay desde journal/snapshot).
