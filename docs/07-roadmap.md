@@ -24,7 +24,8 @@
 ## M1 — Catálogo mínimo (2–3 semanas)
 
 **Entregable**
-- Migraciones del catálogo con `clubs`, `teams`, `competitions`.
+- Migraciones del catálogo en Postgres (esquema `catalog`, vía `gaffer-db`) con
+  `clubs`, `teams`, `competitions`.
 - Data pack de **México**: Liga MX (18), Sub-21 y Sub-19 espejo (18+18),
   Expansión (15/16).
 - Importador desde una fuente abierta (Wikidata + API/fixtures).
@@ -101,7 +102,7 @@
 
 1. Crea el repo y el workspace.
 2. Define la taxonomía de atributos.
-3. Escribe las migraciones del catálogo.
+3. Escribe las migraciones del catálogo en Postgres (`gaffer-db`).
 4. Lista la pirámide mexicana y separa `club` de `team`.
 5. Conecta una fuente abierta y guarda el crudo.
 6. Resuelve IDs (Wikidata) y arma el data pack de Liga MX + Sub-21/Sub-19.

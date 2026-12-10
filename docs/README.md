@@ -31,6 +31,9 @@ la base de Sports Interactive.
 - **Todo dato tiene procedencia.** Fuente, licencia, método y confianza.
 - **Todo cambio de estado es un comando auditable.** `command_id`, `seq`,
   journal y snapshot.
+- **Una sola base Postgres.** Esquemas `control`, `catalog` y `world`; los
+  mundos se aíslan por `world_id`. `gaffer-db` (sqlx) es la única capa que
+  escribe en la base.
 - **Nombres:** o reales con datos propios, o ficticios completos. Nada de
   “Cristian Rolando”.
 

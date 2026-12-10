@@ -46,14 +46,29 @@ cargo run -p gaffer-server -- --transport=stdio
 |---|---|---|
 | `gaffer-core` | shared types, IDs, protocol | IO, network, DB |
 | `gaffer-sim` | deterministic match engine | DB, network, clock |
-| `gaffer-state` | world, commands, events, journal, snapshots | network |
+| `gaffer-rules` | pure rules engine over versioned rule sets | IO, network, DB |
+| `gaffer-state` | world, commands, events, journal, orchestration | network, DB driver |
+| `gaffer-db` | PostgreSQL (sqlx): pool, transactions, migrations | business rules |
 | `gaffer-catalog` | ingestion, normalization, ratings, data packs | network at runtime |
 | `gaffer-server` | transport, sessions, actors, auth | simulation formulas |
 
 ## Requirements
 
 - Stable Rust with **edition 2024** support (1.85 or newer).
-- No database is needed for the current skeleton.
+- **PostgreSQL** for everything: one database with `control`, `catalog` and
+  `world` schemas. Set `DATABASE_URL`; `gaffer-db` (sqlx) applies migrations.
+
+## Database
+
+PostgreSQL is the only storage. Copy `.env.example` to `.env`, set
+`DATABASE_URL`, and let `gaffer-db` apply the migrations:
+
+```bash
+cp .env.example .env
+# edit DATABASE_URL
+cargo run -p gaffer-db --bin db-check
+# database: ok
+```
 
 ## Running
 
@@ -105,7 +120,9 @@ opengaffer-server/
 ├── crates/
 │   ├── gaffer-core/            # types and protocol
 │   ├── gaffer-sim/             # match engine
-│   ├── gaffer-state/           # world + persistence
+│   ├── gaffer-rules/           # pure rules engine
+│   ├── gaffer-state/           # world + command orchestration
+│   ├── gaffer-db/              # PostgreSQL (sqlx): pool, migrations
 │   ├── gaffer-catalog/         # ingestion + ratings + data packs
 │   └── gaffer-server/          # server binary
 ├── catalog/                    # data packs and manifests
