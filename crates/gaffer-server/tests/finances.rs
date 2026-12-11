@@ -29,6 +29,8 @@ const SELLER_INDEX: usize = 1;
 const MARKET_SQUAD: usize = 17;
 const BUYER_BUDGET: i64 = 5_000_000;
 const SELLER_BUDGET: i64 = 1_000_000;
+/// Market wage for ability 65 (`65² * 800_000`), the market fixture's rating.
+const MARKET_WAGE: i64 = 3_380_000_000;
 
 fn date(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 1, day).unwrap()
@@ -263,7 +265,7 @@ async fn seed_market(pool: &PgPool) {
                 name: format!("Club {club}"),
                 short_name: format!("C{club}"),
                 budget_cents: budget,
-                wage_budget_cents: 50_000_000,
+                wage_budget_cents: 10_000_000_000,
                 reputation: 50,
             },
         )
@@ -465,7 +467,7 @@ async fn transfers_sign_writes_buyer_and_seller_ledger_rows(pool: PgPool) {
                 "to_club_id": club_id(BUYER_INDEX),
                 "from_club_id": club_id(SELLER_INDEX),
                 "fee_cents": fee,
-                "wage_cents": SEED_WAGE,
+                "wage_cents": MARKET_WAGE,
                 "years": 2,
                 "token": token,
             }),

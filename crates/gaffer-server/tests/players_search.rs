@@ -85,6 +85,12 @@ fn player_ids(value: &Value) -> Vec<String> {
         .collect()
 }
 
+/// Mirrors `market::wage_cents_for`: `max(ability, 40)² * 800_000`.
+fn expected_wage(ability: i16) -> i64 {
+    let ability = i64::from(ability.max(40));
+    ability * ability * 800_000
+}
+
 /// A player seed. `club` is `None` for a player with no contract at all;
 /// inactive contracts are seeded for `Some(club)` with `active = false`.
 struct PlayerSpec {
@@ -689,6 +695,71 @@ async fn players_search_free_agents_are_opt_in(pool: PgPool) {
     );
     assert_eq!(body["total"], 0);
     assert!(players(&body).is_empty());
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn players_search_reports_expected_market_wages(pool: PgPool) {
+    seed(&pool).await;
+
+    // Contracted players expose the deterministic market wage for their ability.
+    let body = result(
+        request(
+            &pool,
+            "players.search",
+            json!({ "world_id": WORLD, "limit": 50 }),
+        )
+        .await,
+    );
+    let contracted = |n: usize| {
+        players(&body)
+            .iter()
+            .find(|player| player["player_id"] == player_id(n))
+            .unwrap_or_else(|| panic!("player {n} must be returned"))
+            .clone()
+    };
+    assert_eq!(contracted(3)["ability"], 90);
+    assert_eq!(contracted(3)["expected_wage_cents"], expected_wage(90));
+    assert_eq!(contracted(3)["expected_wage_cents"], 6_480_000_000i64);
+    assert_eq!(contracted(5)["ability"], 55);
+    assert_eq!(contracted(5)["expected_wage_cents"], expected_wage(55));
+    assert_eq!(contracted(5)["expected_wage_cents"], 2_420_000_000i64);
+
+    // Free agents expose the same field, floored at ability 40.
+    let db = Database::from_pool(pool.clone());
+    db.insert_player(
+        WORLD,
+        &NewPlayer {
+            id: player_id(99),
+            name: "Low Ability".to_owned(),
+            birth_date: date(2000, 1, 1),
+            position: "defender".to_owned(),
+            ability: 30,
+            potential: 30,
+        },
+    )
+    .await
+    .unwrap();
+
+    let body = result(
+        request(
+            &pool,
+            "players.search",
+            json!({ "world_id": WORLD, "free_agents": true, "limit": 50 }),
+        )
+        .await,
+    );
+    let free = |n: usize| {
+        players(&body)
+            .iter()
+            .find(|player| player["player_id"] == player_id(n))
+            .unwrap_or_else(|| panic!("free agent {n} must be returned"))
+            .clone()
+    };
+    assert_eq!(free(7)["ability"], 75);
+    assert_eq!(free(7)["expected_wage_cents"], expected_wage(75));
+    assert_eq!(free(7)["expected_wage_cents"], 4_500_000_000i64);
+    assert_eq!(free(99)["ability"], 30);
+    assert_eq!(free(99)["expected_wage_cents"], 1_280_000_000i64);
 }
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]

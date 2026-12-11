@@ -470,8 +470,8 @@ async fn human_club_can_sign_a_free_agent_on_a_fresh_world(pool: PgPool) {
 
     // Pick a seeded free agent: the lowest ability keeps the wage check easy
     // while still exercising a real catalog free agent.
-    let player_id: String = sqlx::query_scalar(
-        "SELECT player.id
+    let (player_id, ability): (String, i16) = sqlx::query_as(
+        "SELECT player.id, player.ability
          FROM world.players player
          WHERE player.world_id = $1
            AND NOT EXISTS (
@@ -488,6 +488,10 @@ async fn human_club_can_sign_a_free_agent_on_a_fresh_world(pool: PgPool) {
     .await
     .expect("a fresh world has seeded free agents");
 
+    // Pay exactly the deterministic market wage the signing floor enforces.
+    let market_ability = i64::from(ability.max(40));
+    let market_wage = market_ability * market_ability * 800_000;
+
     let body = result(
         request(
             &pool,
@@ -497,7 +501,7 @@ async fn human_club_can_sign_a_free_agent_on_a_fresh_world(pool: PgPool) {
                 "player_id": &player_id,
                 "to_club_id": &club_id,
                 "fee_cents": 0,
-                "wage_cents": 100_000,
+                "wage_cents": market_wage,
                 "years": 2,
                 "token": &token,
             }),
@@ -507,6 +511,7 @@ async fn human_club_can_sign_a_free_agent_on_a_fresh_world(pool: PgPool) {
 
     assert_eq!(body["contract"]["player_id"], json!(player_id));
     assert_eq!(body["contract"]["club_id"], json!(club_id));
+    assert_eq!(body["contract"]["wage_cents"], json!(market_wage));
     assert_eq!(body["contract"]["active"], json!(true));
 
     let active_club: String = sqlx::query_scalar(
