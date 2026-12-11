@@ -85,9 +85,12 @@ async fn dispatch(request: &Envelope, database: Option<&Database>) -> Envelope {
             name if service::is_method(name) => {
                 match service::handle(database, name, &body.args).await {
                     Ok(result) => success_response(request.id, result),
-                    Err(error) => {
-                        error_response(request.id, error.code(), error.message().to_owned())
-                    }
+                    Err(error) => error_response_with_details(
+                        request.id,
+                        error.code(),
+                        error.message().to_owned(),
+                        error.details().cloned(),
+                    ),
                 }
             }
             _ => error_response(
@@ -119,10 +122,19 @@ fn success_response(reply_to: Ulid, result: Value) -> Envelope {
 }
 
 fn error_response(reply_to: Ulid, code: &str, message: impl Into<String>) -> Envelope {
-    Envelope::response(
-        Ulid::new(),
-        ResponseBody::failure(reply_to, ErrorBody::new(code, message)),
-    )
+    error_response_with_details(reply_to, code, message, None)
+}
+
+fn error_response_with_details(
+    reply_to: Ulid,
+    code: &str,
+    message: impl Into<String>,
+    details: Option<Value>,
+) -> Envelope {
+    let mut error = ErrorBody::new(code, message);
+    error.details = details;
+
+    Envelope::response(Ulid::new(), ResponseBody::failure(reply_to, error))
 }
 
 fn protocol_error_response(request: &Envelope, error: ProtocolError) -> Envelope {

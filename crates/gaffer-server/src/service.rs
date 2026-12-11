@@ -20,16 +20,36 @@ pub const METHODS: &[&str] = &[
 
 /// Returns whether `name` is a database-backed request method.
 pub fn is_method(name: &str) -> bool {
-    METHODS.contains(&name)
+    METHODS.contains(&name) || crate::session::is_method(name)
 }
 
 /// An error produced while answering a request.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum RequestError {
     /// The arguments are missing or malformed.
     InvalidArgs(String),
-    /// The requested world, season or club does not exist.
+    /// The requested world, season, club or invite does not exist.
     NotFound(String),
+    /// The session token is missing, invalid, expired or revoked.
+    Unauthorized(String),
+    /// An optimistic concurrency conflict.
+    Conflict {
+        /// Human-readable message.
+        message: String,
+        /// Structured details such as the current version.
+        details: Value,
+    },
+    /// The invite code exists but has expired.
+    InviteExpired(String),
+    /// The invite code exists but has no uses left.
+    InviteExhausted(String),
+    /// The world lease is held by another session.
+    LeaseHeld {
+        /// Human-readable message.
+        message: String,
+        /// Structured details such as the current epoch and owner.
+        details: Value,
+    },
     /// No database is configured, or the query failed.
     DatabaseUnavailable(String),
     /// An unexpected server-side failure.
@@ -42,6 +62,11 @@ impl RequestError {
         match self {
             Self::InvalidArgs(_) => "invalid_args",
             Self::NotFound(_) => "not_found",
+            Self::Unauthorized(_) => "unauthorized",
+            Self::Conflict { .. } => "conflict",
+            Self::InviteExpired(_) => "invite_expired",
+            Self::InviteExhausted(_) => "invite_exhausted",
+            Self::LeaseHeld { .. } => "lease_held",
             Self::DatabaseUnavailable(_) => "database_unavailable",
             Self::Internal(_) => "internal",
         }
@@ -52,17 +77,55 @@ impl RequestError {
         match self {
             Self::InvalidArgs(message)
             | Self::NotFound(message)
+            | Self::Unauthorized(message)
+            | Self::InviteExpired(message)
+            | Self::InviteExhausted(message)
             | Self::DatabaseUnavailable(message)
             | Self::Internal(message) => message,
+            Self::Conflict { message, .. } | Self::LeaseHeld { message, .. } => message,
         }
     }
 
-    fn invalid_args(message: impl Into<String>) -> Self {
+    /// Structured details sent in the response envelope, when present.
+    pub fn details(&self) -> Option<&Value> {
+        match self {
+            Self::Conflict { details, .. } | Self::LeaseHeld { details, .. } => Some(details),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn invalid_args(message: impl Into<String>) -> Self {
         Self::InvalidArgs(message.into())
     }
 
-    fn not_found(message: impl Into<String>) -> Self {
+    pub(crate) fn not_found(message: impl Into<String>) -> Self {
         Self::NotFound(message.into())
+    }
+
+    pub(crate) fn unauthorized(message: impl Into<String>) -> Self {
+        Self::Unauthorized(message.into())
+    }
+
+    pub(crate) fn conflict(message: impl Into<String>, details: Value) -> Self {
+        Self::Conflict {
+            message: message.into(),
+            details,
+        }
+    }
+
+    pub(crate) fn invite_expired(message: impl Into<String>) -> Self {
+        Self::InviteExpired(message.into())
+    }
+
+    pub(crate) fn invite_exhausted(message: impl Into<String>) -> Self {
+        Self::InviteExhausted(message.into())
+    }
+
+    pub(crate) fn lease_held(message: impl Into<String>, details: Value) -> Self {
+        Self::LeaseHeld {
+            message: message.into(),
+            details,
+        }
     }
 
     fn unavailable(message: impl Into<String>) -> Self {
@@ -94,6 +157,10 @@ pub async fn handle(
     let db = db.ok_or_else(|| {
         RequestError::unavailable(format!("{name} requires a database connection"))
     })?;
+
+    if crate::session::is_method(name) {
+        return crate::session::handle(db, name, args).await;
+    }
 
     match name {
         "world.list" => world_list(db).await,
