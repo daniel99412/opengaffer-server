@@ -6,6 +6,7 @@ edition.workspace = true
 [dependencies]
 argon2 = "0.5"
 chrono = { version = "0.4", features = ["serde"] }
+gaffer-catalog = { path = "../gaffer-catalog" }
 gaffer-core = { path = "../gaffer-core" }
 gaffer-db = { path = "../gaffer-db" }
 gaffer-rules = { path = "../gaffer-rules" }

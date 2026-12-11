@@ -435,6 +435,7 @@ version = "0.1.0"
 dependencies = [
  "argon2",
  "chrono",
+ "gaffer-catalog",
  "gaffer-core",
  "gaffer-db",
  "gaffer-rules",

@@ -508,4 +508,44 @@ impl DataPack {
 
         Ok(())
     }
+
+    /// Validates a loaded pack: manifest row counts, content checksum and rules.
+    ///
+    /// The checksum is recomputed from the in-memory rows and compared with
+    /// [`Manifest::checksum`], so a hand-edited or truncated file is rejected
+    /// instead of silently producing a different world.
+    pub fn validate(&self) -> Result<(), CatalogError> {
+        let counts = self.manifest.counts;
+        let declared = [
+            ("nations", counts.nations, self.nations.len()),
+            ("competitions", counts.competitions, self.competitions.len()),
+            ("clubs", counts.clubs, self.clubs.len()),
+            ("teams", counts.teams, self.teams.len()),
+            ("people", counts.people, self.people.len()),
+            ("contracts", counts.contracts, self.contracts.len()),
+            ("ratings", counts.ratings, self.ratings.len()),
+        ];
+
+        for (entity, declared, actual) in declared {
+            if declared != actual {
+                return Err(CatalogError::InvalidPack {
+                    reason: format!(
+                        "manifest declares {declared} {entity} but the pack holds {actual}"
+                    ),
+                });
+            }
+        }
+
+        let checksum = self.compute_checksum();
+        if checksum != self.manifest.checksum {
+            return Err(CatalogError::InvalidPack {
+                reason: format!(
+                    "checksum mismatch: manifest is `{}` but the content hashes to `{checksum}`",
+                    self.manifest.checksum
+                ),
+            });
+        }
+
+        self.validate_rules()
+    }
 }
