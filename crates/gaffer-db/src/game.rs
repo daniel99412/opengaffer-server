@@ -298,6 +298,27 @@ pub struct NewContract {
     pub active: bool,
 }
 
+/// One contract mutation applied by [`Database::apply_contract_changes`].
+#[derive(Debug, Clone)]
+pub enum ContractChange {
+    /// Extend a contract: new wage, new term, new expiry and `active = TRUE`.
+    Renew {
+        /// Contract ULID.
+        contract_id: String,
+        /// New wage per period, in cents.
+        wage_cents: i64,
+        /// New remaining contract length in years.
+        years_remaining: i16,
+        /// New expiry date.
+        expires_on: NaiveDate,
+    },
+    /// Deactivate a contract, leaving the player unattached.
+    Release {
+        /// Contract ULID.
+        contract_id: String,
+    },
+}
+
 /// Input for [`Database::create_season`].
 #[derive(Debug, Clone)]
 pub struct NewSeason {
@@ -697,6 +718,63 @@ impl Database {
             .await?;
 
         Ok(contracts)
+    }
+
+    /// Applies a batch of contract changes atomically.
+    ///
+    /// Every renewal and release in `changes` is written inside a single
+    /// transaction, so either the whole AI contract pass lands or none of it
+    /// does. The signing date is left untouched; a renewal rewrites the wage,
+    /// the remaining years, the expiry date and keeps the contract active.
+    pub async fn apply_contract_changes(
+        &self,
+        world_id: &str,
+        changes: &[ContractChange],
+    ) -> Result<(), DbError> {
+        if changes.is_empty() {
+            return Ok(());
+        }
+
+        let mut tx = self.pool().begin().await?;
+
+        for change in changes {
+            match change {
+                ContractChange::Renew {
+                    contract_id,
+                    wage_cents,
+                    years_remaining,
+                    expires_on,
+                } => {
+                    sqlx::query(
+                        "UPDATE world.contracts
+                         SET wage_cents = $3, years_remaining = $4,
+                             expires_on = $5, active = TRUE
+                         WHERE world_id = $1 AND id = $2",
+                    )
+                    .bind(world_id)
+                    .bind(contract_id)
+                    .bind(wage_cents)
+                    .bind(years_remaining)
+                    .bind(expires_on)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                ContractChange::Release { contract_id } => {
+                    sqlx::query(
+                        "UPDATE world.contracts
+                         SET active = FALSE
+                         WHERE world_id = $1 AND id = $2",
+                    )
+                    .bind(world_id)
+                    .bind(contract_id)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+        }
+
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Updates a contract's club, wage, remaining years, activity and expiry.
