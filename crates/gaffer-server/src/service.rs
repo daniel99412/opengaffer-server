@@ -729,35 +729,38 @@ async fn season_summary(db: &Database, args: &Value) -> Result<Value, RequestErr
     .fetch_one(db.pool())
     .await?;
 
-    let champion = sqlx::query_as::<_, LeagueRow>(
-        "SELECT standing.\"position\" AS position,
-                standing.club_id AS club_id,
-                club.name AS club_name,
-                standing.played AS played,
-                standing.won AS won,
-                standing.drawn AS drawn,
-                standing.lost AS lost,
-                standing.goals_for AS goals_for,
-                standing.goals_against AS goals_against,
-                standing.points AS points
-         FROM world.standings standing
-         JOIN world.clubs club
-           ON club.world_id = standing.world_id
-          AND club.id = standing.club_id
-         WHERE standing.world_id = $1
-           AND standing.season_id = $2
-           AND standing.\"position\" = 1
-         ORDER BY standing.club_id
-         LIMIT 1",
-    )
-    .bind(&world_id)
-    .bind(&season_id)
-    .fetch_optional(db.pool())
-    .await?;
-
-    let champion = match champion {
-        Some(row) => league_row_value(&row),
-        None => Value::Null,
+    // A table leader only becomes the champion once the season is finished;
+    // mid-season the standings leader is just the current leader.
+    let champion = if season.status == "finished" {
+        sqlx::query_as::<_, LeagueRow>(
+            "SELECT standing.\"position\" AS position,
+                    standing.club_id AS club_id,
+                    club.name AS club_name,
+                    standing.played AS played,
+                    standing.won AS won,
+                    standing.drawn AS drawn,
+                    standing.lost AS lost,
+                    standing.goals_for AS goals_for,
+                    standing.goals_against AS goals_against,
+                    standing.points AS points
+             FROM world.standings standing
+             JOIN world.clubs club
+               ON club.world_id = standing.world_id
+              AND club.id = standing.club_id
+             WHERE standing.world_id = $1
+               AND standing.season_id = $2
+               AND standing.\"position\" = 1
+             ORDER BY standing.club_id
+             LIMIT 1",
+        )
+        .bind(&world_id)
+        .bind(&season_id)
+        .fetch_optional(db.pool())
+        .await?
+        .map(|row| league_row_value(&row))
+        .unwrap_or(Value::Null)
+    } else {
+        Value::Null
     };
 
     let awards = season_awards(db, &world_id, &season_id).await?;

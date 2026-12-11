@@ -366,6 +366,34 @@ async fn season_summary_reports_champion_goals_and_counts(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn season_summary_hides_the_champion_until_the_season_is_finished(pool: PgPool) {
+    seed(&pool).await;
+
+    sqlx::query(
+        "UPDATE world.seasons SET status = 'scheduled'
+         WHERE world_id = $1 AND id = $2",
+    )
+    .bind(WORLD)
+    .bind(SEASON)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let result = result(
+        request(
+            &pool,
+            "season.summary",
+            json!({ "world_id": WORLD, "season_id": SEASON }),
+        )
+        .await,
+    );
+
+    assert_eq!(result["champion"], Value::Null);
+    assert_eq!(result["matches_played"], 2);
+    assert_eq!(result["counts"]["standings"], 2);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
 async fn liguilla_bracket_returns_the_stored_bracket(pool: PgPool) {
     seed(&pool).await;
 
