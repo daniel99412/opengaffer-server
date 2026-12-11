@@ -243,6 +243,51 @@ pub struct UnavailablePlayer {
     pub matches_remaining: i16,
 }
 
+/// A player's accumulated card tally in `world.player_card_totals`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PlayerCardTotals {
+    /// Owning world.
+    pub world_id: String,
+    /// Season the tally belongs to.
+    pub season_id: String,
+    /// Player the tally belongs to.
+    pub player_id: String,
+    /// Yellow cards collected this season.
+    pub yellows: i32,
+    /// Red cards collected this season.
+    pub reds: i32,
+    /// Last update timestamp.
+    pub updated_at: DateTime<Utc>,
+}
+
+/// A player's remaining suspension in `world.player_bans`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PlayerBan {
+    /// Owning world.
+    pub world_id: String,
+    /// Season the ban belongs to.
+    pub season_id: String,
+    /// Banned player.
+    pub player_id: String,
+    /// Matches the player must still miss (`> 0`).
+    pub matches_remaining: i32,
+    /// Human-readable reason, e.g. `red card` or `3 yellow cards`.
+    pub reason: String,
+    /// Creation timestamp.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Card counts a player picked up in one round, read from the stored reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RoundCardTally {
+    /// Player who was booked or sent off.
+    pub player_id: String,
+    /// Yellow cards in the round.
+    pub yellows: i32,
+    /// Red cards in the round.
+    pub reds: i32,
+}
+
 /// One starter in a club's saved lineup.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineupPlayer {
@@ -1358,6 +1403,222 @@ impl Database {
         .await?;
 
         Ok(unavailable)
+    }
+
+    // ── discipline ─────────────────────────────────────────────────────────
+
+    /// Reads a round's card totals from the stored match reports.
+    ///
+    /// Every fixture of the season/round that already has a
+    /// `world.match_results` row is scanned. Only `player_id` and `kind`
+    /// (`yellow` / `red`) are read, so card totals stay a pure function of the
+    /// reports and never depend on the wall clock.
+    pub async fn round_card_tallies(
+        &self,
+        world_id: &str,
+        season_id: &str,
+        round: i32,
+    ) -> Result<Vec<RoundCardTally>, DbError> {
+        let rows = sqlx::query_as::<_, (String, i64, i64)>(
+            "SELECT card ->> 'player_id' AS player_id,
+                    count(*) FILTER (WHERE card ->> 'kind' = 'yellow')::bigint AS yellows,
+                    count(*) FILTER (WHERE card ->> 'kind' = 'red')::bigint AS reds
+             FROM world.match_results result
+             JOIN world.fixtures fixture
+               ON fixture.world_id = result.world_id
+              AND fixture.id = result.fixture_id
+             CROSS JOIN LATERAL jsonb_array_elements(
+                 COALESCE(result.report_json -> 'cards', '[]'::jsonb)
+             ) AS card
+             WHERE result.world_id = $1
+               AND fixture.season_id = $2
+               AND fixture.\"round\" = $3
+             GROUP BY card ->> 'player_id'
+             ORDER BY player_id",
+        )
+        .bind(world_id)
+        .bind(season_id)
+        .bind(round)
+        .fetch_all(self.pool())
+        .await?;
+
+        Ok(rows
+            .into_iter()
+            .map(|(player_id, yellows, reds)| RoundCardTally {
+                player_id,
+                yellows: i32::try_from(yellows).unwrap_or(i32::MAX),
+                reds: i32::try_from(reds).unwrap_or(i32::MAX),
+            })
+            .collect())
+    }
+
+    /// Applies one round's discipline atomically.
+    ///
+    /// Existing bans for players contracted to `playing_club_ids` are
+    /// decremented first (those clubs just played, so the banned players served
+    /// one match); a ban on its last match is deleted. Then the round's cards
+    /// are folded into `world.player_card_totals`, and bans are inserted:
+    ///
+    /// * every red card adds one match;
+    /// * every yellow-card threshold crossed (`3`, `6`, `9`, ...) adds one
+    ///   match;
+    /// * a ban that already exists is extended, never overwritten.
+    ///
+    /// `cards` is expected in deterministic player-id order. Everything runs in
+    /// one transaction, so a round can never record cards without bans or
+    /// decrement bans without recording the round.
+    pub async fn apply_round_discipline(
+        &self,
+        world_id: &str,
+        season_id: &str,
+        playing_club_ids: &[String],
+        cards: &[RoundCardTally],
+    ) -> Result<(), DbError> {
+        if playing_club_ids.is_empty() && cards.is_empty() {
+            return Ok(());
+        }
+
+        let mut tx = self.pool().begin().await?;
+
+        // Serving a ban happens before new cards land, so a player booked in
+        // this very round can still extend a ban that already existed. Rows on
+        // their last match are deleted instead of decremented to zero, because
+        // the table only stores live bans (`matches_remaining > 0`).
+        for club_id in playing_club_ids {
+            sqlx::query(
+                "DELETE FROM world.player_bans ban
+                 WHERE ban.world_id = $1
+                   AND ban.season_id = $2
+                   AND ban.matches_remaining = 1
+                   AND ban.player_id IN (
+                       SELECT contract.player_id
+                       FROM world.contracts contract
+                       WHERE contract.world_id = $1
+                         AND contract.club_id = $3
+                         AND contract.active
+                   )",
+            )
+            .bind(world_id)
+            .bind(season_id)
+            .bind(club_id)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "UPDATE world.player_bans ban
+                 SET matches_remaining = ban.matches_remaining - 1
+                 WHERE ban.world_id = $1
+                   AND ban.season_id = $2
+                   AND ban.matches_remaining > 1
+                   AND ban.player_id IN (
+                       SELECT contract.player_id
+                       FROM world.contracts contract
+                       WHERE contract.world_id = $1
+                         AND contract.club_id = $3
+                         AND contract.active
+                   )",
+            )
+            .bind(world_id)
+            .bind(season_id)
+            .bind(club_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        sqlx::query(
+            "DELETE FROM world.player_bans
+             WHERE world_id = $1 AND season_id = $2 AND matches_remaining <= 0",
+        )
+        .bind(world_id)
+        .bind(season_id)
+        .execute(&mut *tx)
+        .await?;
+
+        for tally in cards {
+            if tally.yellows == 0 && tally.reds == 0 {
+                continue;
+            }
+
+            let (yellows, _reds): (i32, i32) = sqlx::query_as(
+                "INSERT INTO world.player_card_totals
+                 (world_id, season_id, player_id, yellows, reds)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (world_id, season_id, player_id) DO UPDATE
+                 SET yellows = world.player_card_totals.yellows + EXCLUDED.yellows,
+                     reds = world.player_card_totals.reds + EXCLUDED.reds,
+                     updated_at = now()
+                 RETURNING yellows, reds",
+            )
+            .bind(world_id)
+            .bind(season_id)
+            .bind(&tally.player_id)
+            .bind(tally.yellows)
+            .bind(tally.reds)
+            .fetch_one(&mut *tx)
+            .await?;
+
+            let previous_yellows = yellows - tally.yellows;
+            let thresholds_crossed = yellows / 3 - previous_yellows / 3;
+            let matches = tally.reds + thresholds_crossed;
+            if matches <= 0 {
+                continue;
+            }
+
+            let reason = if tally.reds > 0 {
+                "red card".to_owned()
+            } else {
+                format!("{} yellow cards", (yellows / 3) * 3)
+            };
+
+            sqlx::query(
+                "INSERT INTO world.player_bans
+                 (world_id, season_id, player_id, matches_remaining, reason)
+                 VALUES ($1, $2, $3, $4, $5)
+                 ON CONFLICT (world_id, season_id, player_id) DO UPDATE
+                 SET matches_remaining = world.player_bans.matches_remaining
+                         + EXCLUDED.matches_remaining,
+                     reason = EXCLUDED.reason",
+            )
+            .bind(world_id)
+            .bind(season_id)
+            .bind(&tally.player_id)
+            .bind(matches)
+            .bind(&reason)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Lists the bans of players with an active contract at a club.
+    pub async fn list_player_bans(
+        &self,
+        world_id: &str,
+        season_id: &str,
+        club_id: &str,
+    ) -> Result<Vec<PlayerBan>, DbError> {
+        let bans = sqlx::query_as::<_, PlayerBan>(
+            "SELECT DISTINCT ban.world_id, ban.season_id, ban.player_id,
+                    ban.matches_remaining, ban.reason, ban.created_at
+             FROM world.player_bans ban
+             JOIN world.contracts contract
+               ON contract.world_id = ban.world_id
+              AND contract.player_id = ban.player_id
+             WHERE ban.world_id = $1
+               AND ban.season_id = $2
+               AND contract.club_id = $3
+               AND contract.active
+             ORDER BY ban.player_id",
+        )
+        .bind(world_id)
+        .bind(season_id)
+        .bind(club_id)
+        .fetch_all(self.pool())
+        .await?;
+
+        Ok(bans)
     }
 
     // ── tactics ────────────────────────────────────────────────────────────

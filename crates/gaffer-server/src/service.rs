@@ -7,6 +7,7 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use gaffer_db::{Club, Contract, Database, Fixture, Player, Season};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 
 /// Request methods served by this module.
 pub const METHODS: &[&str] = &[
@@ -410,9 +411,37 @@ async fn clubs_squad(db: &Database, args: &Value) -> Result<Value, RequestError>
         .filter(|contract| contract.active)
         .collect();
 
+    // Bans live inside a season; expose the newest season's bans. Without a
+    // season yet, every player is reported as free (`banned_matches = 0`).
+    let season_id: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM world.seasons
+         WHERE world_id = $1
+         ORDER BY starts_on DESC, id DESC
+         LIMIT 1",
+    )
+    .bind(&world_id)
+    .fetch_optional(db.pool())
+    .await?;
+
+    let banned: HashMap<String, i32> = match season_id {
+        Some(season_id) => db
+            .list_player_bans(&world_id, &season_id, &club_id)
+            .await?
+            .into_iter()
+            .map(|ban| (ban.player_id, ban.matches_remaining))
+            .collect(),
+        None => HashMap::new(),
+    };
+
     Ok(json!({
         "club": club_value(&club),
-        "players": players.iter().map(player_value).collect::<Vec<_>>(),
+        "players": players
+            .iter()
+            .map(|player| {
+                let banned_matches = banned.get(&player.id).copied().unwrap_or(0);
+                player_value(player, banned_matches)
+            })
+            .collect::<Vec<_>>(),
         "contracts": contracts.iter().map(contract_value).collect::<Vec<_>>(),
     }))
 }
@@ -960,7 +989,7 @@ fn club_value(club: &Club) -> Value {
     })
 }
 
-fn player_value(player: &Player) -> Value {
+fn player_value(player: &Player, banned_matches: i32) -> Value {
     json!({
         "world_id": &player.world_id,
         "id": &player.id,
@@ -969,6 +998,7 @@ fn player_value(player: &Player) -> Value {
         "position": &player.position,
         "ability": player.ability,
         "potential": player.potential,
+        "banned_matches": banned_matches,
         "created_at": player.created_at,
     })
 }

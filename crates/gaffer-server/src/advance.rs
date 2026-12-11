@@ -108,79 +108,117 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
         .map(|club| (club.id.clone(), club))
         .collect();
 
-    let mut snapshots: HashMap<String, TeamSnapshot> = HashMap::new();
-    for fixture in &selected {
-        for club_id in [&fixture.home_club_id, &fixture.away_club_id] {
-            if snapshots.contains_key(club_id) {
-                continue;
-            }
-            let club = clubs.get(club_id).ok_or_else(|| {
-                RequestError::Internal(format!("club not found in world {world_id}: {club_id}"))
-            })?;
-            let snapshot = build_team_snapshot(db, world_id, club).await?;
-            snapshots.insert(club_id.clone(), snapshot);
-        }
+    // Every club that appears in a round, even one whose fixture was already
+    // stored before this call. They all served (or played) the matchday, so
+    // their bans must be decremented exactly once when the round is settled.
+    let mut round_clubs: BTreeMap<i32, BTreeSet<String>> = BTreeMap::new();
+    for fixture in db.list_fixtures(world_id, season_id).await? {
+        round_clubs
+            .entry(fixture.round)
+            .or_default()
+            .insert(fixture.home_club_id);
+        round_clubs
+            .entry(fixture.round)
+            .or_default()
+            .insert(fixture.away_club_id);
     }
 
     let mut results = Vec::with_capacity(selected.len());
     let mut outcomes = Vec::with_capacity(selected.len());
-    for fixture in &selected {
-        let home = snapshots
-            .get(&fixture.home_club_id)
-            .cloned()
-            .ok_or_else(|| {
-                RequestError::Internal(format!("home snapshot missing for fixture {}", fixture.id))
+
+    for (round, fixtures) in group_by_round(selected) {
+        // Snapshots are rebuilt per round so bans earned in round N are
+        // already visible when round N+1 picks its eleven.
+        let mut snapshots: HashMap<String, TeamSnapshot> = HashMap::new();
+        for fixture in &fixtures {
+            for club_id in [&fixture.home_club_id, &fixture.away_club_id] {
+                if snapshots.contains_key(club_id) {
+                    continue;
+                }
+                let club = clubs.get(club_id).ok_or_else(|| {
+                    RequestError::Internal(format!("club not found in world {world_id}: {club_id}"))
+                })?;
+                let snapshot = build_team_snapshot(db, world_id, season_id, club).await?;
+                snapshots.insert(club_id.clone(), snapshot);
+            }
+        }
+
+        for fixture in &fixtures {
+            let home = snapshots
+                .get(&fixture.home_club_id)
+                .cloned()
+                .ok_or_else(|| {
+                    RequestError::Internal(format!(
+                        "home snapshot missing for fixture {}",
+                        fixture.id
+                    ))
+                })?;
+            let away = snapshots
+                .get(&fixture.away_club_id)
+                .cloned()
+                .ok_or_else(|| {
+                    RequestError::Internal(format!(
+                        "away snapshot missing for fixture {}",
+                        fixture.id
+                    ))
+                })?;
+
+            let seed = match_seed(world_id, season_id, season.seed, fixture);
+            let report = simulate(&MatchInput { home, away, seed }).map_err(|error| {
+                RequestError::Internal(format!("match simulation failed: {error}"))
             })?;
-        let away = snapshots
-            .get(&fixture.away_club_id)
-            .cloned()
-            .ok_or_else(|| {
-                RequestError::Internal(format!("away snapshot missing for fixture {}", fixture.id))
+
+            let report_json = serde_json::to_value(&report).map_err(|error| {
+                RequestError::Internal(format!("cannot serialise match report: {error}"))
             })?;
 
-        let seed = match_seed(world_id, season_id, season.seed, fixture);
-        let report = simulate(&MatchInput { home, away, seed })
-            .map_err(|error| RequestError::Internal(format!("match simulation failed: {error}")))?;
+            db.record_match_result(
+                world_id,
+                &NewMatchResult {
+                    fixture_id: fixture.id.clone(),
+                    home_goals: i16::from(report.home_goals),
+                    away_goals: i16::from(report.away_goals),
+                    report_json,
+                    digest: report.trace_hash.clone(),
+                },
+            )
+            .await?;
 
-        let report_json = serde_json::to_value(&report).map_err(|error| {
-            RequestError::Internal(format!("cannot serialise match report: {error}"))
-        })?;
+            results.push(json!({
+                "fixture_id": &fixture.id,
+                "round": fixture.round,
+                "leg": fixture.leg,
+                "home_club_id": &fixture.home_club_id,
+                "away_club_id": &fixture.away_club_id,
+                "home_club_name": clubs.get(&fixture.home_club_id).map(|club| &club.name),
+                "away_club_name": clubs.get(&fixture.away_club_id).map(|club| &club.name),
+                "home_goals": report.home_goals,
+                "away_goals": report.away_goals,
+                "home_scorers": &report.home_scorers,
+                "away_scorers": &report.away_scorers,
+                "digest": &report.trace_hash,
+            }));
 
-        db.record_match_result(
-            world_id,
-            &NewMatchResult {
+            outcomes.push(MatchOutcome {
                 fixture_id: fixture.id.clone(),
-                home_goals: i16::from(report.home_goals),
-                away_goals: i16::from(report.away_goals),
-                report_json,
-                digest: report.trace_hash.clone(),
-            },
-        )
-        .await?;
+                round: fixture.round,
+                home_club_id: fixture.home_club_id.clone(),
+                away_club_id: fixture.away_club_id.clone(),
+                home_goals: i64::from(report.home_goals),
+                away_goals: i64::from(report.away_goals),
+            });
+        }
 
-        results.push(json!({
-            "fixture_id": &fixture.id,
-            "round": fixture.round,
-            "leg": fixture.leg,
-            "home_club_id": &fixture.home_club_id,
-            "away_club_id": &fixture.away_club_id,
-            "home_club_name": clubs.get(&fixture.home_club_id).map(|club| &club.name),
-            "away_club_name": clubs.get(&fixture.away_club_id).map(|club| &club.name),
-            "home_goals": report.home_goals,
-            "away_goals": report.away_goals,
-            "home_scorers": &report.home_scorers,
-            "away_scorers": &report.away_scorers,
-            "digest": &report.trace_hash,
-        }));
-
-        outcomes.push(MatchOutcome {
-            fixture_id: fixture.id.clone(),
-            round: fixture.round,
-            home_club_id: fixture.home_club_id.clone(),
-            away_club_id: fixture.away_club_id.clone(),
-            home_goals: i64::from(report.home_goals),
-            away_goals: i64::from(report.away_goals),
-        });
+        // The round is complete now, so settle its discipline from the stored
+        // reports. Decrementing the playing clubs happens inside the same
+        // transaction before this round's new bans are inserted.
+        let tallies = db.round_card_tallies(world_id, season_id, round).await?;
+        let playing_clubs: Vec<String> = round_clubs
+            .get(&round)
+            .map(|clubs| clubs.iter().cloned().collect())
+            .unwrap_or_default();
+        db.apply_round_discipline(world_id, season_id, &playing_clubs, &tallies)
+            .await?;
     }
 
     let standings = recompute_standings(db, world_id, season_id, &clubs).await?;
@@ -194,6 +232,18 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
         "results": results,
         "standings": standings,
     }))
+}
+
+/// Groups a schedule-ordered fixture list into consecutive matchdays.
+fn group_by_round(selected: Vec<Fixture>) -> Vec<(i32, Vec<Fixture>)> {
+    let mut grouped: Vec<(i32, Vec<Fixture>)> = Vec::new();
+    for fixture in selected {
+        match grouped.last_mut() {
+            Some((round, fixtures)) if *round == fixture.round => fixtures.push(fixture),
+            _ => grouped.push((fixture.round, vec![fixture])),
+        }
+    }
+    grouped
 }
 
 /// One played fixture, kept after the result is written so the round's money
@@ -388,14 +438,20 @@ fn select_rounds(unplayed: Vec<Fixture>, rounds: usize) -> (Vec<Fixture>, Vec<i3
 /// Builds a [`TeamSnapshot`] from a club's active contracts.
 ///
 /// When the club has saved tactics whose eleven players still have active
-/// contracts at the club, exactly those starters are fielded. Otherwise the
-/// full squad is passed to the engine, which picks the best eleven. Injured or
-/// suspended players are left out of the fallback first; if that drops the
-/// squad below a legal eleven, the best unavailable players are called up
-/// anyway so the engine always receives a valid side (matching the demo).
-async fn build_team_snapshot(
+/// contracts at the club and every one of them is available, exactly those
+/// starters are fielded. A saved eleven that names an injured, suspended or
+/// banned player is stale and the full squad is used instead. Otherwise the
+/// full squad is passed to the engine, which picks the best eleven.
+///
+/// Players with a ban are always left out. Injured or suspended players are
+/// left out first too; if that drops the squad below a legal eleven, the best
+/// available injured/suspended players are called up anyway so the engine
+/// always receives a valid side (matching the demo). Bans are never filled
+/// back in: a suspended player cannot play.
+pub async fn build_team_snapshot(
     db: &Database,
     world_id: &str,
+    season_id: &str,
     club: &Club,
 ) -> Result<TeamSnapshot, RequestError> {
     let players = db.list_players(world_id, &club.id).await?;
@@ -407,10 +463,24 @@ async fn build_team_snapshot(
         )));
     }
 
+    let injured: HashSet<String> = db
+        .list_unavailable_players(world_id, &club.id)
+        .await?
+        .into_iter()
+        .map(|entry| entry.player_id)
+        .collect();
+    let banned: HashSet<String> = db
+        .list_player_bans(world_id, season_id, &club.id)
+        .await?
+        .into_iter()
+        .map(|entry| entry.player_id)
+        .collect();
+    let unavailable: HashSet<String> = injured.union(&banned).cloned().collect();
+
     let starters = db
         .load_club_tactics(world_id, &club.id)
         .await?
-        .and_then(|tactics| select_stored_eleven(&tactics.lineup, &players));
+        .and_then(|tactics| select_stored_eleven(&tactics.lineup, &players, &unavailable));
     if let Some(starters) = starters {
         return Ok(TeamSnapshot {
             id: club.id.clone(),
@@ -418,13 +488,6 @@ async fn build_team_snapshot(
             players: starters.into_iter().map(snapshot_player).collect(),
         });
     }
-
-    let unavailable: HashSet<String> = db
-        .list_unavailable_players(world_id, &club.id)
-        .await?
-        .into_iter()
-        .map(|entry| entry.player_id)
-        .collect();
 
     let mut chosen: Vec<&Player> = players
         .iter()
@@ -434,7 +497,7 @@ async fn build_team_snapshot(
     if chosen.len() < MIN_SQUAD {
         let mut forced: Vec<&Player> = players
             .iter()
-            .filter(|player| unavailable.contains(&player.id))
+            .filter(|player| injured.contains(&player.id) && !banned.contains(&player.id))
             .collect();
         forced.sort_by(|left, right| {
             right
@@ -444,6 +507,14 @@ async fn build_team_snapshot(
         });
         let missing = MIN_SQUAD - chosen.len();
         chosen.extend(forced.into_iter().take(missing));
+    }
+
+    if chosen.len() < MIN_SQUAD {
+        return Err(RequestError::Internal(format!(
+            "club {} has {} players available after bans; at least {MIN_SQUAD} are required",
+            club.id,
+            chosen.len()
+        )));
     }
 
     let players = chosen.into_iter().map(snapshot_player).collect();
@@ -459,12 +530,13 @@ async fn build_team_snapshot(
 /// distinct players active at the club, in display order.
 ///
 /// `players` is already scoped to the club's active contracts, so a player who
-/// left, retired or lost the contract simply disappears from the map. `None`
-/// means the lineup is stale or malformed and the caller must fall back to the
-/// full squad.
+/// left, retired or lost the contract simply disappears from the map. When any
+/// starter is in `unavailable` (injured, suspended or banned) the saved eleven
+/// is stale and `None` is returned so the caller falls back to the squad.
 pub fn select_stored_eleven<'a>(
     lineup: &[LineupPlayer],
     players: &'a [Player],
+    unavailable: &HashSet<String>,
 ) -> Option<Vec<&'a Player>> {
     if lineup.len() != MIN_SQUAD {
         return None;
@@ -478,7 +550,7 @@ pub fn select_stored_eleven<'a>(
     let mut starters = Vec::with_capacity(MIN_SQUAD);
 
     for entry in lineup {
-        if !seen.insert(entry.player_id.as_str()) {
+        if !seen.insert(entry.player_id.as_str()) || unavailable.contains(&entry.player_id) {
             return None;
         }
         starters.push(*active.get(entry.player_id.as_str())?);
@@ -744,6 +816,10 @@ mod tests {
         }
     }
 
+    fn unavailable() -> HashSet<String> {
+        HashSet::new()
+    }
+
     #[test]
     fn stored_lineup_is_used_when_every_player_is_still_active() {
         let squad: Vec<Player> = (0..12)
@@ -752,7 +828,8 @@ mod tests {
         // Deliberately different from the squad order to prove display order wins.
         let lineup: Vec<LineupPlayer> = (0..11).rev().map(|index| entry(&squad[index])).collect();
 
-        let starters = select_stored_eleven(&lineup, &squad).expect("lineup must validate");
+        let starters =
+            select_stored_eleven(&lineup, &squad, &unavailable()).expect("lineup must validate");
         let ids: Vec<&str> = starters.iter().map(|player| player.id.as_str()).collect();
         let expected: Vec<&str> = (0..11)
             .rev()
@@ -769,7 +846,7 @@ mod tests {
         let lineup: Vec<LineupPlayer> = (0..11).map(|index| entry(&squad[index])).collect();
 
         // `P00` no longer has an active contract, so the saved eleven is stale.
-        assert!(select_stored_eleven(&lineup, &squad[1..]).is_none());
+        assert!(select_stored_eleven(&lineup, &squad[1..], &unavailable()).is_none());
     }
 
     #[test]
@@ -779,10 +856,23 @@ mod tests {
             .collect();
 
         let ten: Vec<LineupPlayer> = (0..10).map(|index| entry(&squad[index])).collect();
-        assert!(select_stored_eleven(&ten, &squad).is_none());
+        assert!(select_stored_eleven(&ten, &squad, &unavailable()).is_none());
 
         let mut duplicated: Vec<LineupPlayer> = (0..11).map(|index| entry(&squad[index])).collect();
         duplicated[10] = entry(&squad[0]);
-        assert!(select_stored_eleven(&duplicated, &squad).is_none());
+        assert!(select_stored_eleven(&duplicated, &squad, &unavailable()).is_none());
+    }
+
+    #[test]
+    fn stored_lineup_is_ignored_when_a_starter_is_unavailable() {
+        let squad: Vec<Player> = (0..12)
+            .map(|index| player(&format!("P{index:02}")))
+            .collect();
+        let lineup: Vec<LineupPlayer> = (0..11).map(|index| entry(&squad[index])).collect();
+
+        let mut unavailable = HashSet::new();
+        unavailable.insert(squad[4].id.clone());
+
+        assert!(select_stored_eleven(&lineup, &squad, &unavailable).is_none());
     }
 }
