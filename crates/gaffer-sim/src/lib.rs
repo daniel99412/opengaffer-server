@@ -77,6 +77,6 @@ mod validate;
 pub use engine::simulate;
 pub use error::SimError;
 pub use model::{
-    Card, CardKind, EventKind, Injury, MatchEvent, MatchInput, MatchReport, PlayerSnapshot,
-    Position, Scorer, TeamId, TeamSide, TeamSnapshot,
+    Assist, Card, CardKind, EventKind, Injury, MatchEvent, MatchInput, MatchReport, MatchStats,
+    PlayerSnapshot, Position, Scorer, TeamId, TeamSide, TeamSnapshot, TeamStats,
 };
