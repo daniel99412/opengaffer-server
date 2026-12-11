@@ -33,7 +33,7 @@ const HEALTHY_SQUAD: usize = 18;
 /// Positions in canonical order.
 const POSITIONS: [&str; 4] = ["goalkeeper", "defender", "midfielder", "forward"];
 /// Minimum bodies expected per position group.
-const POSITION_MINIMUMS: [usize; 4] = [2, 7, 7, 4];
+pub(crate) const POSITION_MINIMUMS: [usize; 4] = [2, 7, 7, 4];
 
 /// Returns whether `name` is an AI-market request method.
 pub fn is_method(name: &str) -> bool {

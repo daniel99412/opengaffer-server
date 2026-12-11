@@ -9,10 +9,10 @@ mod session;
 mod transfer;
 
 pub use game::{
-    Club, Contract, Fixture, MatchResult, NewClub, NewContract, NewFixture, NewMatchResult,
-    NewPlayer, NewPlayerAvailability, NewSeason, NewSeasonBracket, NewStanding, NewTransfer,
-    Player, PlayerAvailability, Season, SeasonBracket, SeasonResult, Standing, Transfer,
-    UnavailablePlayer,
+    Club, Contract, ContractChange, Fixture, MatchResult, NewClub, NewContract, NewFixture,
+    NewMatchResult, NewPlayer, NewPlayerAvailability, NewSeason, NewSeasonBracket, NewStanding,
+    NewTransfer, Player, PlayerAvailability, Season, SeasonBracket, SeasonResult, Standing,
+    Transfer, UnavailablePlayer,
 };
 pub use repo::{
     CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
