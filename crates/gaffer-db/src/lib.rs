@@ -5,6 +5,7 @@ use sqlx::postgres::PgPoolOptions;
 
 mod game;
 mod repo;
+mod session;
 
 pub use game::{
     Club, Contract, Fixture, MatchResult, NewClub, NewContract, NewFixture, NewMatchResult,
@@ -15,6 +16,7 @@ pub use repo::{
     CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
     World, WorldRuleSet,
 };
+pub use session::{Account, Invite, Seat, Session, WorldLease};
 
 /// Errors produced by the database layer.
 #[derive(Debug, thiserror::Error)]
@@ -29,6 +31,17 @@ pub enum DbError {
         /// Kind of row that was requested, e.g. `published rule set`.
         entity: &'static str,
         /// Identifier that could not be resolved.
+        id: String,
+    },
+
+    /// A row exists but is not in a state that allows the operation
+    /// (e.g. an already-used invite, a stale seat version or a lease held by
+    /// another session).
+    #[error("{entity} conflict: {id}")]
+    Conflict {
+        /// Kind of row that caused the conflict.
+        entity: &'static str,
+        /// Identifier involved in the conflict.
         id: String,
     },
 
@@ -120,7 +133,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 16);
+        assert_eq!(tables, 21);
     }
 
     #[sqlx::test(migrations = "./migrations")]
