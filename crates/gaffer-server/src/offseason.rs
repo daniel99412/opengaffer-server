@@ -125,6 +125,11 @@ async fn world_offseason(db: &Database, args: &Value) -> Result<Value, RequestEr
     let fixtures = db.list_fixtures(world_id, season_id).await?;
     let results = db.list_season_results(world_id, season_id).await?;
     let table = compute_table(&fixtures, &results);
+    let closing_positions: HashMap<String, i32> = table
+        .iter()
+        .map(|row| (row.club_id.clone(), row.position))
+        .collect();
+    let closed_objectives = db.list_board_objectives(world_id, season_id).await?;
     let players = load_players(db, world_id).await?;
     let contracts = load_active_contracts(db, world_id).await?;
 
@@ -365,6 +370,17 @@ async fn world_offseason(db: &Database, args: &Value) -> Result<Value, RequestEr
     .execute(&mut *tx)
     .await?;
 
+    let objectives = crate::board::roll_season_objectives(
+        &mut tx,
+        world_id,
+        season_id,
+        &next_id,
+        &clubs,
+        &closing_positions,
+        &closed_objectives,
+    )
+    .await?;
+
     for fixture in &next_fixtures {
         sqlx::query(
             "INSERT INTO world.fixtures
@@ -457,6 +473,7 @@ async fn world_offseason(db: &Database, args: &Value) -> Result<Value, RequestEr
         },
         "fixtures_created": next_fixtures.len(),
         "digest": digest,
+        "objectives": objectives,
     }))
 }
 

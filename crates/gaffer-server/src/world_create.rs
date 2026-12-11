@@ -22,7 +22,7 @@ use gaffer_catalog::{
     AgeGroup, CatalogError, Club, CompetitionKind, ContractSeed, DataPack, Person, PersonKind,
     Position as CatalogPosition, Team,
 };
-use gaffer_db::{Database, NewClub, NewContract, NewFixture, NewPlayer, NewSeason};
+use gaffer_db::{Club as DbClub, Database, NewClub, NewContract, NewFixture, NewPlayer, NewSeason};
 use gaffer_rules::{Fixture as ScheduledFixture, Legs, PhaseFormat, TeamId, round_robin};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -130,6 +130,7 @@ async fn world_create(db: &Database, args: &Value) -> Result<Value, RequestError
             "fixtures": created.fixtures,
             "seats": created.seats,
             "host_epoch": created.host_epoch,
+            "objectives": created.objectives,
         })),
         Err(error) => {
             // All world tables cascade from control.worlds.
@@ -528,6 +529,7 @@ struct CreatedWorld {
     fixtures: usize,
     seats: usize,
     host_epoch: i64,
+    objectives: usize,
 }
 
 async fn persist_world(
@@ -537,20 +539,23 @@ async fn persist_world(
     session_id: &str,
 ) -> Result<CreatedWorld, RequestError> {
     let mut players = 0usize;
+    let mut inserted_clubs: Vec<DbClub> = Vec::with_capacity(plan.clubs.len());
 
     for club in &plan.clubs {
-        db.insert_club(
-            world_id,
-            &NewClub {
-                id: club.id.clone(),
-                name: club.name.clone(),
-                short_name: club.short_name.clone(),
-                budget_cents: club.budget_cents,
-                wage_budget_cents: club.wage_budget_cents,
-                reputation: club.reputation,
-            },
-        )
-        .await?;
+        inserted_clubs.push(
+            db.insert_club(
+                world_id,
+                &NewClub {
+                    id: club.id.clone(),
+                    name: club.name.clone(),
+                    short_name: club.short_name.clone(),
+                    budget_cents: club.budget_cents,
+                    wage_budget_cents: club.wage_budget_cents,
+                    reputation: club.reputation,
+                },
+            )
+            .await?,
+        );
 
         for player in &club.players {
             db.insert_player(
@@ -621,6 +626,9 @@ async fn persist_world(
     )
     .await?;
 
+    let objectives =
+        crate::board::create_season_objectives(db, world_id, &season_id, &inserted_clubs).await?;
+
     for fixture in &plan.fixtures {
         let id = derived_id(&format!(
             "{world_id}|{season_id}|fixture|{}|{}|{}|{}",
@@ -660,6 +668,7 @@ async fn persist_world(
         fixtures: plan.fixtures.len(),
         seats,
         host_epoch: lease.epoch,
+        objectives,
     })
 }
 
