@@ -4,7 +4,7 @@
 //! All queries are runtime `sqlx` queries against the pool exposed by
 //! [`gaffer_db::Database`], so responses stay read-only and stable.
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use gaffer_db::{Club, Contract, Database, Fixture, Player, Season};
 use serde_json::{Value, json};
 
@@ -15,6 +15,7 @@ pub const METHODS: &[&str] = &[
     "season.list",
     "league.table",
     "clubs.squad",
+    "players.search",
     "transfers.list",
     "season.summary",
     "liguilla.bracket",
@@ -296,6 +297,7 @@ pub async fn handle(
         "season.list" => season_list(db, args).await,
         "league.table" => league_table(db, args).await,
         "clubs.squad" => clubs_squad(db, args).await,
+        "players.search" => players_search(db, args).await,
         "transfers.list" => transfers_list(db, args).await,
         "season.summary" => season_summary(db, args).await,
         "liguilla.bracket" => liguilla_bracket(db, args).await,
@@ -412,6 +414,161 @@ async fn clubs_squad(db: &Database, args: &Value) -> Result<Value, RequestError>
         "club": club_value(&club),
         "players": players.iter().map(player_value).collect::<Vec<_>>(),
         "contracts": contracts.iter().map(contract_value).collect::<Vec<_>>(),
+    }))
+}
+
+async fn players_search(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    ensure_world(db, &world_id).await?;
+
+    let query = optional_text(args, "query")?.filter(|text| !text.is_empty());
+
+    let club_id = optional_id(args, "club_id")?;
+    if let Some(club_id) = club_id.as_deref() {
+        db.load_club(&world_id, club_id)
+            .await?
+            .ok_or_else(|| RequestError::not_found(format!("club not found: {club_id}")))?;
+    }
+
+    let position = match optional_text(args, "position")? {
+        Some(position) => {
+            if !SEARCH_POSITIONS.contains(&position.as_str()) {
+                return Err(RequestError::invalid_args(format!(
+                    "`position` must be one of {}",
+                    SEARCH_POSITIONS.join(", ")
+                )));
+            }
+            Some(position)
+        }
+        None => None,
+    };
+
+    let min_ability = optional_int(args, "min_ability", 1, Some(100))?;
+    let max_ability = optional_int(args, "max_ability", 1, Some(100))?;
+    if let (Some(min), Some(max)) = (min_ability, max_ability)
+        && min > max
+    {
+        return Err(RequestError::invalid_args(
+            "`min_ability` must be less than or equal to `max_ability`",
+        ));
+    }
+    let min_potential = optional_int(args, "min_potential", 1, Some(100))?;
+    let max_age = optional_int(args, "max_age", 14, Some(50))?;
+
+    let free_agents = optional_bool(args, "free_agents")?.unwrap_or(false);
+    let sort = optional_text(args, "sort")?.unwrap_or_else(|| "ability".to_owned());
+    let order = optional_text(args, "order")?.unwrap_or_else(|| "desc".to_owned());
+    let limit = optional_int(args, "limit", 1, Some(50))?.unwrap_or(20);
+    let offset = optional_int(args, "offset", 0, None)?.unwrap_or(0);
+
+    let order_expr = match sort.as_str() {
+        "ability" => "player.ability",
+        "potential" => "player.potential",
+        "age" => "age",
+        "name" => "player.name",
+        other => {
+            return Err(RequestError::invalid_args(format!(
+                "`sort` must be ability, potential, age or name, got `{other}`"
+            )));
+        }
+    };
+    let direction = match order.as_str() {
+        "asc" => "ASC",
+        "desc" => "DESC",
+        other => {
+            return Err(RequestError::invalid_args(format!(
+                "`order` must be asc or desc, got `{other}`"
+            )));
+        }
+    };
+
+    // Age is measured at the newest season's kickoff so the same world always
+    // reports the same ages, even when the wall clock moves on.
+    let starts_on: Option<NaiveDate> = sqlx::query_scalar(
+        "SELECT starts_on FROM world.seasons
+         WHERE world_id = $1
+         ORDER BY starts_on DESC, id DESC
+         LIMIT 1",
+    )
+    .bind(&world_id)
+    .fetch_optional(db.pool())
+    .await?;
+    let reference_date = starts_on.unwrap_or_else(|| Utc::now().date_naive());
+
+    let name_pattern = query.as_deref().map(like_pattern);
+
+    let count_sql = format!("SELECT COUNT(*)::bigint {SEARCH_FROM} {SEARCH_WHERE}");
+    let total: i64 = sqlx::query_scalar(&count_sql)
+        .bind(&world_id)
+        .bind(reference_date)
+        .bind(name_pattern.as_deref())
+        .bind(club_id.as_deref())
+        .bind(position.as_deref())
+        .bind(min_ability)
+        .bind(max_ability)
+        .bind(min_potential)
+        .bind(max_age)
+        .bind(free_agents)
+        .fetch_one(db.pool())
+        .await?;
+
+    let select_sql = format!(
+        "SELECT player.id AS player_id,
+                player.name AS name,
+                player.\"position\" AS position,
+                player.ability AS ability,
+                player.potential AS potential,
+                {SEARCH_AGE} AS age,
+                contract.club_id AS club_id,
+                club.name AS club_name,
+                contract.wage_cents AS wage_cents,
+                contract.years_remaining AS years_remaining
+         {SEARCH_FROM}
+         {SEARCH_WHERE}
+         ORDER BY {order_expr} {direction}, player.id ASC
+         LIMIT $11 OFFSET $12"
+    );
+
+    let rows = sqlx::query_as::<_, PlayerSearchRow>(&select_sql)
+        .bind(&world_id)
+        .bind(reference_date)
+        .bind(name_pattern.as_deref())
+        .bind(club_id.as_deref())
+        .bind(position.as_deref())
+        .bind(min_ability)
+        .bind(max_ability)
+        .bind(min_potential)
+        .bind(max_age)
+        .bind(free_agents)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(db.pool())
+        .await?;
+
+    let players: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "player_id": &row.player_id,
+                "name": &row.name,
+                "position": &row.position,
+                "ability": row.ability,
+                "potential": row.potential,
+                "age": row.age,
+                "club_id": &row.club_id,
+                "club_name": &row.club_name,
+                "wage_cents": row.wage_cents,
+                "years_remaining": row.years_remaining,
+                "asking_price_cents": crate::market::asking_price_cents(row.ability),
+                "free_agent": row.club_id.is_none(),
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "world_id": world_id,
+        "total": total,
+        "players": players,
     }))
 }
 
@@ -635,7 +792,109 @@ async fn match_report(db: &Database, args: &Value) -> Result<Value, RequestError
     }))
 }
 
-// ── helpers ────────────────────────────────────────────────────────────────
+// ── players.search query ───────────────────────────────────────────────────
+
+/// Valid positions accepted by `players.search`.
+const SEARCH_POSITIONS: [&str; 4] = ["goalkeeper", "defender", "midfielder", "forward"];
+
+/// Completed years at the newest season's kickoff. `$2` is the reference date.
+const SEARCH_AGE: &str =
+    "EXTRACT(YEAR FROM AGE($2::timestamp, player.birth_date::timestamp))::bigint";
+
+/// One row per player: the player joined to its single active contract (if any)
+/// and that contract's club. The lateral join keeps a player from multiplying
+/// when more than one active contract exists.
+const SEARCH_FROM: &str = "\
+FROM world.players player
+LEFT JOIN LATERAL (
+    SELECT contract.club_id, contract.wage_cents, contract.years_remaining
+    FROM world.contracts contract
+    WHERE contract.world_id = player.world_id
+      AND contract.player_id = player.id
+      AND contract.active
+    ORDER BY contract.signed_on DESC, contract.id
+    LIMIT 1
+) contract ON TRUE
+LEFT JOIN world.clubs club
+  ON club.world_id = player.world_id
+ AND club.id = contract.club_id
+";
+
+/// Shared filter for the count and page queries. `$3` is the `%pattern%`,
+/// `$4` the club id, `$5` the position, `$6`/`$7`/`$8`/`$9` the numeric bounds
+/// and `$10` the free-agent flag.
+const SEARCH_WHERE: &str = "\
+WHERE player.world_id = $1
+  AND ($3::text IS NULL OR player.name ILIKE $3)
+  AND ($4::text IS NULL OR contract.club_id = $4)
+  AND ($5::text IS NULL OR player.\"position\" = $5)
+  AND ($6::bigint IS NULL OR player.ability::bigint >= $6)
+  AND ($7::bigint IS NULL OR player.ability::bigint <= $7)
+  AND ($8::bigint IS NULL OR player.potential::bigint >= $8)
+  AND ($9::bigint IS NULL OR EXTRACT(YEAR FROM AGE($2::timestamp, player.birth_date::timestamp))::bigint <= $9)
+  AND (
+        ($10::boolean AND contract.club_id IS NULL)
+     OR (NOT $10::boolean AND contract.club_id IS NOT NULL AND club.id IS NOT NULL)
+  )
+";
+
+/// Escapes `%`, `_` and `\` so `query` is matched as a literal substring.
+fn like_pattern(query: &str) -> String {
+    let mut escaped = String::with_capacity(query.len() + 2);
+    for ch in query.chars() {
+        if matches!(ch, '\\' | '%' | '_') {
+            escaped.push('\\');
+        }
+        escaped.push(ch);
+    }
+    format!("%{escaped}%")
+}
+
+fn optional_text(args: &Value, key: &str) -> Result<Option<String>, RequestError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.trim().to_owned())),
+        Some(_) => Err(RequestError::invalid_args(format!(
+            "`{key}` must be a string when present"
+        ))),
+    }
+}
+
+fn optional_bool(args: &Value, key: &str) -> Result<Option<bool>, RequestError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Bool(value)) => Ok(Some(*value)),
+        Some(_) => Err(RequestError::invalid_args(format!(
+            "`{key}` must be a boolean when present"
+        ))),
+    }
+}
+
+/// Reads an optional integer, enforcing an inclusive `min` and optional `max`.
+fn optional_int(
+    args: &Value,
+    key: &str,
+    min: i64,
+    max: Option<i64>,
+) -> Result<Option<i64>, RequestError> {
+    let Some(value) = args.get(key) else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let value = value.as_i64().ok_or_else(|| {
+        RequestError::invalid_args(format!("`{key}` must be an integer when present"))
+    })?;
+    let out_of_range = value < min || max.is_some_and(|max| value > max);
+    if out_of_range {
+        return Err(RequestError::invalid_args(match max {
+            Some(max) => format!("`{key}` must be between {min} and {max}"),
+            None => format!("`{key}` must be >= {min}"),
+        }));
+    }
+    Ok(Some(value))
+}
 
 fn required_id(args: &Value, key: &str) -> Result<String, RequestError> {
     match args.get(key).and_then(Value::as_str) {
@@ -782,6 +1041,20 @@ struct TransferRow {
     fee_cents: i64,
     wage_cents: i64,
     created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PlayerSearchRow {
+    player_id: String,
+    name: String,
+    position: String,
+    ability: i16,
+    potential: i16,
+    age: i64,
+    club_id: Option<String>,
+    club_name: Option<String>,
+    wage_cents: Option<i64>,
+    years_remaining: Option<i16>,
 }
 
 #[derive(Debug, sqlx::FromRow)]
