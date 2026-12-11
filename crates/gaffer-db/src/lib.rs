@@ -3,6 +3,7 @@
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
+mod board;
 mod game;
 mod ledger;
 mod repo;
@@ -10,6 +11,7 @@ mod session;
 mod training;
 mod transfer;
 
+pub use board::{BoardHistoryEntry, BoardObjective, NewBoardObjective};
 pub use game::{
     Club, ClubTactics, Contract, ContractChange, Fixture, LineupPlayer, MatchResult, NewClub,
     NewContract, NewFixture, NewMatchResult, NewPlayer, NewPlayerAvailability, NewSeason,
@@ -182,7 +184,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 28);
+        assert_eq!(tables, 29);
     }
 
     #[sqlx::test(migrations = "./migrations")]
