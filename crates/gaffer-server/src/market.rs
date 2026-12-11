@@ -91,6 +91,16 @@ pub(crate) async fn sign_player(
 
     let from_club = resolve_seller(db, request, &active_contract).await?;
 
+    // A signing may never undercut the player's deterministic market wage.
+    // This is the same floor the AI market pays, so legal AI moves pass
+    // unchanged while a human cannot grab a player for a token salary.
+    let market_wage_cents = wage_cents_for(player.ability);
+    if request.wage_cents < market_wage_cents {
+        return Err(RequestError::invalid_args(format!(
+            "wage_cents is below the player's market value of {market_wage_cents}"
+        )));
+    }
+
     check_buyer_affordable(db, &to_club, request.fee_cents, request.wage_cents).await?;
     check_buyer_squad(db, request.world_id, &to_club, &player).await?;
     if let Some(from_club) = &from_club {

@@ -615,6 +615,7 @@ async fn players_search(db: &Database, args: &Value) -> Result<Value, RequestErr
                 "wage_cents": row.wage_cents,
                 "years_remaining": row.years_remaining,
                 "asking_price_cents": crate::market::asking_price_cents(row.ability),
+                "expected_wage_cents": crate::market::wage_cents_for(row.ability),
                 "free_agent": row.club_id.is_none(),
             })
         })

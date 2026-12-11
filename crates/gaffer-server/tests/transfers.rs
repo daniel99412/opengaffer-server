@@ -20,10 +20,12 @@ const SELL_GK_SLOT: usize = 1;
 const SELL_FORWARD_SLOT: usize = 16;
 
 const BUYER_BUDGET: i64 = 10_000_000;
-const BUYER_WAGE_BUDGET: i64 = 5_000_000;
+const BUYER_WAGE_BUDGET: i64 = 120_000_000_000;
 const SELLER_BUDGET: i64 = 2_000_000;
-const SELLER_WAGE_BUDGET: i64 = 3_000_000;
-const SEED_WAGE: i64 = 100_000;
+const SELLER_WAGE_BUDGET: i64 = 60_000_000_000;
+/// Market wage for the seeded ability 65: `65² * 800_000`. Seeding contracts on
+/// the live catalog scale keeps every legal signing at or above the floor.
+const SEED_WAGE: i64 = 3_380_000_000;
 
 fn date(day: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(2026, 1, day).unwrap()
@@ -249,7 +251,7 @@ async fn create_free_agent(pool: &PgPool) -> String {
             name: "Free Agent".to_owned(),
             birth_date: date(1),
             position: "forward".to_owned(),
-            ability: 72,
+            ability: 65,
             potential: 80,
         },
     )
@@ -313,7 +315,13 @@ async fn paid_transfer_moves_player_and_updates_budgets(pool: PgPool) {
     assign_seat(&pool, &session_id, BUYER_INDEX).await;
 
     let player = player_id(SELLER_INDEX, SELL_FORWARD_SLOT);
-    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 1_000_000, 200_000, 3);
+    let mut args = sign_args(
+        Some(&club_id(SELLER_INDEX)),
+        &player,
+        1_000_000,
+        SEED_WAGE,
+        3,
+    );
     args["token"] = json!(token);
 
     let body = result(request(&pool, "transfers.sign", args).await);
@@ -322,7 +330,7 @@ async fn paid_transfer_moves_player_and_updates_budgets(pool: PgPool) {
     assert_eq!(body["transfer"]["from_club_id"], club_id(SELLER_INDEX));
     assert_eq!(body["transfer"]["to_club_id"], club_id(BUYER_INDEX));
     assert_eq!(body["transfer"]["fee_cents"], 1_000_000);
-    assert_eq!(body["transfer"]["wage_cents"], 200_000);
+    assert_eq!(body["transfer"]["wage_cents"], SEED_WAGE);
     assert!(body["transfer"]["id"].is_string());
 
     assert_eq!(body["buyer"]["club_id"], club_id(BUYER_INDEX));
@@ -331,7 +339,7 @@ async fn paid_transfer_moves_player_and_updates_budgets(pool: PgPool) {
     assert_eq!(body["seller"]["budget_cents"], SELLER_BUDGET + 1_000_000);
 
     assert_eq!(body["contract"]["club_id"], club_id(BUYER_INDEX));
-    assert_eq!(body["contract"]["wage_cents"], 200_000);
+    assert_eq!(body["contract"]["wage_cents"], SEED_WAGE);
     assert_eq!(body["contract"]["years_remaining"], 3);
     assert_eq!(body["contract"]["active"], true);
 
@@ -375,7 +383,7 @@ async fn free_agent_signing_records_null_seller(pool: PgPool) {
     assign_seat(&pool, &session_id, BUYER_INDEX).await;
     let player = create_free_agent(&pool).await;
 
-    let mut args = sign_args(None, &player, 0, 150_000, 2);
+    let mut args = sign_args(None, &player, 0, SEED_WAGE, 2);
     args["token"] = json!(token);
 
     let body = result(request(&pool, "transfers.sign", args).await);
@@ -401,6 +409,45 @@ async fn free_agent_signing_records_null_seller(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn free_agent_below_market_wage_is_rejected(pool: PgPool) {
+    seed(&pool).await;
+    let (session_id, token) = login(&pool, "Memo", "caballo-verde-1").await;
+    assign_seat(&pool, &session_id, BUYER_INDEX).await;
+    let player = create_free_agent(&pool).await;
+
+    // One cent below the deterministic market wage (ability 65 -> 65² * 800_000).
+    let mut args = sign_args(None, &player, 0, SEED_WAGE - 1, 2);
+    args["token"] = json!(token.clone());
+
+    let code = error_code(request(&pool, "transfers.sign", args).await);
+    assert_eq!(code, "invalid_args");
+    assert_eq!(transfer_count(&pool).await, 0);
+
+    // Exactly the market wage is accepted.
+    let mut args = sign_args(None, &player, 0, SEED_WAGE, 2);
+    args["token"] = json!(token);
+
+    let body = result(request(&pool, "transfers.sign", args).await);
+    assert_eq!(body["contract"]["wage_cents"], SEED_WAGE);
+    assert_eq!(transfer_count(&pool).await, 1);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn contracted_player_below_market_wage_is_rejected(pool: PgPool) {
+    seed(&pool).await;
+    let (session_id, token) = login(&pool, "Memo", "caballo-verde-1").await;
+    assign_seat(&pool, &session_id, BUYER_INDEX).await;
+
+    let player = player_id(SELLER_INDEX, SELL_FORWARD_SLOT);
+    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 0, SEED_WAGE - 1, 2);
+    args["token"] = json!(token);
+
+    let code = error_code(request(&pool, "transfers.sign", args).await);
+    assert_eq!(code, "invalid_args");
+    assert_eq!(transfer_count(&pool).await, 0);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
 async fn fee_above_budget_is_rejected(pool: PgPool) {
     seed(&pool).await;
     let (session_id, token) = login(&pool, "Memo", "caballo-verde-1").await;
@@ -411,7 +458,7 @@ async fn fee_above_budget_is_rejected(pool: PgPool) {
         Some(&club_id(SELLER_INDEX)),
         &player,
         BUYER_BUDGET + 1,
-        200_000,
+        SEED_WAGE,
         2,
     );
     args["token"] = json!(token);
@@ -450,7 +497,13 @@ async fn buyer_squad_cap_is_enforced(pool: PgPool) {
     add_extra_players(&pool, BUYER_INDEX, 9).await;
 
     let player = player_id(SELLER_INDEX, SELL_FORWARD_SLOT);
-    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 1_000_000, 200_000, 2);
+    let mut args = sign_args(
+        Some(&club_id(SELLER_INDEX)),
+        &player,
+        1_000_000,
+        SEED_WAGE,
+        2,
+    );
     args["token"] = json!(token);
 
     let code = error_code(request(&pool, "transfers.sign", args).await);
@@ -466,7 +519,7 @@ async fn seller_goalkeeper_minimum_is_enforced(pool: PgPool) {
 
     // The seller has exactly two goalkeepers, so selling one leaves one.
     let player = player_id(SELLER_INDEX, SELL_GK_SLOT);
-    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 500_000, 200_000, 2);
+    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 500_000, SEED_WAGE, 2);
     args["token"] = json!(token);
 
     let code = error_code(request(&pool, "transfers.sign", args).await);
@@ -483,7 +536,13 @@ async fn signing_without_the_seat_or_lease_is_not_your_club(pool: PgPool) {
 
     let (_other_session, other_token) = login(&pool, "Beto", "caballo-azul-2").await;
     let player = player_id(SELLER_INDEX, SELL_FORWARD_SLOT);
-    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 1_000_000, 200_000, 2);
+    let mut args = sign_args(
+        Some(&club_id(SELLER_INDEX)),
+        &player,
+        1_000_000,
+        SEED_WAGE,
+        2,
+    );
     args["token"] = json!(other_token);
 
     let code = error_code(request(&pool, "transfers.sign", args).await);
@@ -497,7 +556,13 @@ async fn signing_without_seat_or_lease_requires_a_lease(pool: PgPool) {
     let (_session, token) = login(&pool, "Memo", "caballo-verde-1").await;
 
     let player = player_id(SELLER_INDEX, SELL_FORWARD_SLOT);
-    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 1_000_000, 200_000, 2);
+    let mut args = sign_args(
+        Some(&club_id(SELLER_INDEX)),
+        &player,
+        1_000_000,
+        SEED_WAGE,
+        2,
+    );
     args["token"] = json!(token);
 
     let code = error_code(request(&pool, "transfers.sign", args).await);
@@ -512,7 +577,13 @@ async fn host_lease_owner_can_sign_without_a_seat(pool: PgPool) {
     acquire_host(&pool, &token).await;
 
     let player = player_id(SELLER_INDEX, SELL_FORWARD_SLOT);
-    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 1_000_000, 200_000, 2);
+    let mut args = sign_args(
+        Some(&club_id(SELLER_INDEX)),
+        &player,
+        1_000_000,
+        SEED_WAGE,
+        2,
+    );
     args["token"] = json!(token);
 
     let body = result(request(&pool, "transfers.sign", args).await);
@@ -526,7 +597,13 @@ async fn missing_token_is_unauthorized(pool: PgPool) {
     assign_seat(&pool, &session_id, BUYER_INDEX).await;
 
     let player = player_id(SELLER_INDEX, SELL_FORWARD_SLOT);
-    let args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 1_000_000, 200_000, 2);
+    let args = sign_args(
+        Some(&club_id(SELLER_INDEX)),
+        &player,
+        1_000_000,
+        SEED_WAGE,
+        2,
+    );
 
     let code = error_code(request(&pool, "transfers.sign", args).await);
     assert_eq!(code, "unauthorized");
@@ -539,7 +616,13 @@ async fn same_club_is_rejected(pool: PgPool) {
     assign_seat(&pool, &session_id, BUYER_INDEX).await;
 
     let player = player_id(BUYER_INDEX, SELL_FORWARD_SLOT);
-    let mut args = sign_args(Some(&club_id(BUYER_INDEX)), &player, 1_000_000, 200_000, 2);
+    let mut args = sign_args(
+        Some(&club_id(BUYER_INDEX)),
+        &player,
+        1_000_000,
+        SEED_WAGE,
+        2,
+    );
     args["token"] = json!(token);
 
     let code = error_code(request(&pool, "transfers.sign", args).await);
@@ -555,14 +638,20 @@ async fn player_not_at_from_club_is_free_agent_mismatch(pool: PgPool) {
 
     // The player is contracted to the buyer, but we claim the seller owns him.
     let player = player_id(BUYER_INDEX, SELL_FORWARD_SLOT);
-    let mut args = sign_args(Some(&club_id(SELLER_INDEX)), &player, 1_000_000, 200_000, 2);
+    let mut args = sign_args(
+        Some(&club_id(SELLER_INDEX)),
+        &player,
+        1_000_000,
+        SEED_WAGE,
+        2,
+    );
     args["token"] = json!(token);
     let code = error_code(request(&pool, "transfers.sign", args).await);
     assert_eq!(code, "free_agent_mismatch");
 
     // Declaring a free agent while the player is actually under contract.
     let contracted = player_id(SELLER_INDEX, SELL_FORWARD_SLOT);
-    let mut args = sign_args(None, &contracted, 0, 200_000, 2);
+    let mut args = sign_args(None, &contracted, 0, SEED_WAGE, 2);
     args["token"] = json!(token);
     let code = error_code(request(&pool, "transfers.sign", args).await);
     assert_eq!(code, "free_agent_mismatch");
