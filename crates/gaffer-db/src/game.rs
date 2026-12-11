@@ -474,6 +474,36 @@ impl Database {
         Ok(clubs)
     }
 
+    /// Updates a club's transfer and wage budgets.
+    ///
+    /// Returns [`DbError::NotFound`] when the club is missing.
+    pub async fn update_club_budgets(
+        &self,
+        world_id: &str,
+        club_id: &str,
+        budget_cents: i64,
+        wage_budget_cents: i64,
+    ) -> Result<Club, DbError> {
+        let sql = format!(
+            "UPDATE world.clubs
+             SET budget_cents = $3, wage_budget_cents = $4
+             WHERE world_id = $1 AND id = $2
+             RETURNING {CLUB_COLUMNS}"
+        );
+
+        sqlx::query_as::<_, Club>(&sql)
+            .bind(world_id)
+            .bind(club_id)
+            .bind(budget_cents)
+            .bind(wage_budget_cents)
+            .fetch_optional(self.pool())
+            .await?
+            .ok_or_else(|| DbError::NotFound {
+                entity: "club",
+                id: club_id.to_owned(),
+            })
+    }
+
     // ── players ────────────────────────────────────────────────────────────
 
     /// Inserts a player into `world.players`.
@@ -541,6 +571,36 @@ impl Database {
         Ok(players)
     }
 
+    /// Updates a player's current ability and potential.
+    ///
+    /// Returns [`DbError::NotFound`] when the player is missing.
+    pub async fn update_player_ability(
+        &self,
+        world_id: &str,
+        player_id: &str,
+        ability: i16,
+        potential: i16,
+    ) -> Result<Player, DbError> {
+        let sql = format!(
+            "UPDATE world.players
+             SET ability = $3, potential = $4
+             WHERE world_id = $1 AND id = $2
+             RETURNING {PLAYER_COLUMNS}"
+        );
+
+        sqlx::query_as::<_, Player>(&sql)
+            .bind(world_id)
+            .bind(player_id)
+            .bind(ability)
+            .bind(potential)
+            .fetch_optional(self.pool())
+            .await?
+            .ok_or_else(|| DbError::NotFound {
+                entity: "player",
+                id: player_id.to_owned(),
+            })
+    }
+
     // ── contracts ──────────────────────────────────────────────────────────
 
     /// Inserts a contract into `world.contracts`.
@@ -594,6 +654,46 @@ impl Database {
         Ok(contracts)
     }
 
+    /// Updates a contract's club, wage, remaining years, activity and expiry.
+    ///
+    /// The signing date is left untouched so a contract keeps its original
+    /// start while a career ages it. Returns [`DbError::NotFound`] when the
+    /// contract is missing.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn update_contract(
+        &self,
+        world_id: &str,
+        contract_id: &str,
+        club_id: &str,
+        wage_cents: i64,
+        years_remaining: i16,
+        active: bool,
+        expires_on: NaiveDate,
+    ) -> Result<Contract, DbError> {
+        let sql = format!(
+            "UPDATE world.contracts
+             SET club_id = $3, wage_cents = $4, years_remaining = $5,
+                 active = $6, expires_on = $7
+             WHERE world_id = $1 AND id = $2
+             RETURNING {CONTRACT_COLUMNS}"
+        );
+
+        sqlx::query_as::<_, Contract>(&sql)
+            .bind(world_id)
+            .bind(contract_id)
+            .bind(club_id)
+            .bind(wage_cents)
+            .bind(years_remaining)
+            .bind(active)
+            .bind(expires_on)
+            .fetch_optional(self.pool())
+            .await?
+            .ok_or_else(|| DbError::NotFound {
+                entity: "contract",
+                id: contract_id.to_owned(),
+            })
+    }
+
     // ── seasons ────────────────────────────────────────────────────────────
 
     /// Creates a season in `world.seasons`.
@@ -637,6 +737,34 @@ impl Database {
             .await?;
 
         Ok(season)
+    }
+
+    /// Updates a season's lifecycle status.
+    ///
+    /// Returns [`DbError::NotFound`] when the season is missing.
+    pub async fn update_season_status(
+        &self,
+        world_id: &str,
+        season_id: &str,
+        status: &str,
+    ) -> Result<Season, DbError> {
+        let sql = format!(
+            "UPDATE world.seasons
+             SET status = $3
+             WHERE world_id = $1 AND id = $2
+             RETURNING {SEASON_COLUMNS}"
+        );
+
+        sqlx::query_as::<_, Season>(&sql)
+            .bind(world_id)
+            .bind(season_id)
+            .bind(status)
+            .fetch_optional(self.pool())
+            .await?
+            .ok_or_else(|| DbError::NotFound {
+                entity: "season",
+                id: season_id.to_owned(),
+            })
     }
 
     // ── fixtures ───────────────────────────────────────────────────────────
@@ -940,6 +1068,7 @@ mod tests {
     const PLAYER_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0D2";
     const PLAYER_C: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0D3";
     const SEASON: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0E1";
+    const SEASON_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0E2";
     const FIXTURE_A: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0F1";
     const FIXTURE_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0F2";
     const CONTRACT_A: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0G1";
@@ -1450,6 +1579,198 @@ mod tests {
         let unavailable = db.list_unavailable_players(WORLD, CLUB_A).await.unwrap();
         assert_eq!(unavailable.len(), 1);
         assert_eq!(unavailable[0].kind, "suspension");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn update_player_ability_changes_stats_and_reports_missing(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        db.insert_player(WORLD, &new_player(PLAYER_A, "Ana", "forward"))
+            .await
+            .unwrap();
+
+        let updated = db
+            .update_player_ability(WORLD, PLAYER_A, 88, 92)
+            .await
+            .unwrap();
+        assert_eq!(updated.id, PLAYER_A);
+        assert_eq!(updated.ability, 88);
+        assert_eq!(updated.potential, 92);
+
+        let loaded = db.load_player(WORLD, PLAYER_A).await.unwrap().unwrap();
+        assert_eq!(loaded.ability, 88);
+        assert_eq!(loaded.potential, 92);
+
+        let err = db
+            .update_player_ability(WORLD, PLAYER_B, 60, 70)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DbError::NotFound { .. }));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn update_contract_moves_club_and_can_deactivate(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+        db.insert_player(WORLD, &new_player(PLAYER_A, "Ana", "forward"))
+            .await
+            .unwrap();
+        db.insert_contract(
+            WORLD,
+            &new_contract(CONTRACT_A, PLAYER_A, CLUB_A, date(20), true),
+        )
+        .await
+        .unwrap();
+
+        let expiry = date(28);
+        let updated = db
+            .update_contract(WORLD, CONTRACT_A, CLUB_B, 2_500_000, 3, false, expiry)
+            .await
+            .unwrap();
+        assert_eq!(updated.club_id, CLUB_B);
+        assert_eq!(updated.wage_cents, 2_500_000);
+        assert_eq!(updated.years_remaining, 3);
+        assert!(!updated.active);
+        assert_eq!(updated.expires_on, expiry);
+        // The original signing date survives the update.
+        assert_eq!(updated.signed_on, date(1));
+
+        let err = db
+            .update_contract(WORLD, CONTRACT_B, CLUB_A, 1, 1, true, date(5))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DbError::NotFound { .. }));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn update_club_budgets_changes_both_values(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+
+        let updated = db
+            .update_club_budgets(WORLD, CLUB_A, 123, 456)
+            .await
+            .unwrap();
+        assert_eq!(updated.budget_cents, 123);
+        assert_eq!(updated.wage_budget_cents, 456);
+
+        let loaded = db.load_club(WORLD, CLUB_A).await.unwrap().unwrap();
+        assert_eq!(loaded.budget_cents, 123);
+        assert_eq!(loaded.wage_budget_cents, 456);
+
+        let err = db
+            .update_club_budgets(WORLD, "01JB7Y6Q3M8ZC4R5T9V2K1X0C9", 1, 1)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DbError::NotFound { .. }));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn update_season_status_changes_status_and_reports_missing(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_season(&db, WORLD).await;
+
+        let updated = db
+            .update_season_status(WORLD, SEASON, "finished")
+            .await
+            .unwrap();
+        assert_eq!(updated.status, "finished");
+
+        let loaded = db.load_season(WORLD, SEASON).await.unwrap().unwrap();
+        assert_eq!(loaded.status, "finished");
+
+        let err = db
+            .update_season_status(WORLD, SEASON_B, "finished")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DbError::NotFound { .. }));
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn two_seasons_keep_their_own_fixtures_and_standings(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+        seed_season(&db, WORLD).await;
+
+        db.create_season(
+            WORLD,
+            &NewSeason {
+                id: SEASON_B.to_owned(),
+                competition_id: COMPETITION.to_owned(),
+                edition_id: None,
+                name: "Apertura 2027".to_owned(),
+                status: "finished".to_owned(),
+                seed: 99,
+                starts_on: NaiveDate::from_ymd_opt(2027, 1, 10).unwrap(),
+                ends_on: NaiveDate::from_ymd_opt(2027, 5, 31).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+
+        for (season_id, round, fixture_id) in [
+            (SEASON, 1, FIXTURE_A),
+            (SEASON, 2, FIXTURE_B),
+            (SEASON_B, 1, "01JB7Y6Q3M8ZC4R5T9V2K1X0F3"),
+            (SEASON_B, 2, "01JB7Y6Q3M8ZC4R5T9V2K1X0F4"),
+        ] {
+            db.insert_fixture(
+                WORLD,
+                &NewFixture {
+                    id: fixture_id.to_owned(),
+                    season_id: season_id.to_owned(),
+                    round,
+                    leg: 1,
+                    home_club_id: CLUB_A.to_owned(),
+                    away_club_id: CLUB_B.to_owned(),
+                    match_date: date(10),
+                    status: "played".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        for (season_id, position) in [(SEASON, 1), (SEASON_B, 2)] {
+            db.upsert_standing(
+                WORLD,
+                &NewStanding {
+                    season_id: season_id.to_owned(),
+                    club_id: CLUB_A.to_owned(),
+                    played: 1,
+                    won: 1,
+                    drawn: 0,
+                    lost: 0,
+                    goals_for: 2,
+                    goals_against: 0,
+                    points: 3,
+                    position,
+                },
+            )
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(db.list_fixtures(WORLD, SEASON).await.unwrap().len(), 2);
+        assert_eq!(db.list_fixtures(WORLD, SEASON_B).await.unwrap().len(), 2);
+        assert_eq!(db.list_standings(WORLD, SEASON).await.unwrap().len(), 1);
+        assert_eq!(db.list_standings(WORLD, SEASON_B).await.unwrap().len(), 1);
+        assert_eq!(
+            db.list_standings(WORLD, SEASON_B).await.unwrap()[0].position,
+            2
+        );
+
+        let seasons: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM world.seasons WHERE world_id = $1")
+                .bind(WORLD)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(seasons, 2);
     }
 
     #[sqlx::test(migrations = "./migrations")]

@@ -341,6 +341,26 @@ impl Database {
         Ok(seats)
     }
 
+    /// Creates an `ai` seat for every club of a world that does not have one.
+    ///
+    /// Idempotent: existing seats are left untouched (`ON CONFLICT DO NOTHING`),
+    /// so calling this when a world is (re)seeded never resets a claim. Returns
+    /// the number of seats actually inserted.
+    pub async fn ensure_seats_for_world(&self, world_id: &str) -> Result<u64, DbError> {
+        let result = sqlx::query(
+            "INSERT INTO world.seats (world_id, club_id, status, version)
+             SELECT world_id, id, 'ai', 1
+             FROM world.clubs
+             WHERE world_id = $1
+             ON CONFLICT (world_id, club_id) DO NOTHING",
+        )
+        .bind(world_id)
+        .execute(self.pool())
+        .await?;
+
+        Ok(result.rows_affected())
+    }
+
     /// Claims a seat for a session using optimistic concurrency.
     ///
     /// The UPDATE only matches when `expected_version` still equals the stored
@@ -870,6 +890,39 @@ mod tests {
         );
 
         assert!(db.release_seat(WORLD, SESSION_A).await.is_err());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn ensure_seats_for_world_creates_ai_seats_idempotently(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(db.pool(), WORLD).await;
+        seed_club(db.pool(), WORLD, CLUB_A, "Aguilas").await;
+        seed_club(db.pool(), WORLD, CLUB_B, "Zorros").await;
+
+        let inserted = db.ensure_seats_for_world(WORLD).await.unwrap();
+        assert_eq!(inserted, 2);
+
+        let seats = db.list_seats(WORLD).await.unwrap();
+        assert_eq!(seats.len(), 2);
+        assert!(seats.iter().all(|seat| {
+            seat.status == "ai" && seat.version == 1 && seat.manager_session_id.is_none()
+        }));
+
+        // A freshly seeded seat can be claimed at version 1.
+        let (_, session) = account_with_session(&db, "memo@example.com", "token-a").await;
+        let claimed = db.claim_seat(WORLD, CLUB_A, &session.id, 1).await.unwrap();
+        assert_eq!(claimed.status, "human");
+
+        // Re-seeding is idempotent and never resets the claim.
+        assert_eq!(db.ensure_seats_for_world(WORLD).await.unwrap(), 0);
+        let seats = db.list_seats(WORLD).await.unwrap();
+        assert_eq!(seats.len(), 2);
+        let still_claimed = seats.iter().find(|seat| seat.club_id == CLUB_A).unwrap();
+        assert_eq!(still_claimed.status, "human");
+        assert_eq!(still_claimed.version, 2);
+
+        // A world with no clubs gets no seats.
+        assert_eq!(db.ensure_seats_for_world(WORLD_B).await.unwrap(), 0);
     }
 
     #[sqlx::test(migrations = "./migrations")]

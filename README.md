@@ -90,7 +90,7 @@ cargo run -p gaffer-demo -- --seed 7
 # Play a three-season career (contracts, youth, training, finances, board)
 cargo run -p gaffer-demo -- --seasons 3
 
-# Play it and persist the first season to PostgreSQL
+# Play it and persist the full career to PostgreSQL
 cargo run -p gaffer-demo -- --persist
 
 # Tests (gaffer-db and gaffer-demo need DATABASE_URL)

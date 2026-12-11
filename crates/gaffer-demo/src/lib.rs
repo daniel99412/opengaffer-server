@@ -35,7 +35,7 @@ pub use model::{
     ContractKind, CupReport, CupTieReport, DemoConfig, DevelopmentEvent, ScorerLine, SeasonReport,
     TableLine, TransferRecord, YouthSigning,
 };
-pub use persist::{PersistSummary, persist_season};
+pub use persist::{PersistSummary, SeasonSummary, persist_season};
 pub use report::{render, render_career};
 
 use artifact::{SeasonArtifacts, SeasonCore};
