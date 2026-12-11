@@ -140,6 +140,23 @@ pub struct MatchResult {
     pub created_at: DateTime<Utc>,
 }
 
+/// A played fixture joined with its result, used to rebuild standings.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SeasonResult {
+    /// Fixture the result belongs to.
+    pub fixture_id: String,
+    /// Matchday / round number.
+    pub round: i32,
+    /// Home club.
+    pub home_club_id: String,
+    /// Away club.
+    pub away_club_id: String,
+    /// Home goals.
+    pub home_goals: i16,
+    /// Away goals.
+    pub away_goals: i16,
+}
+
 /// A transfer in `world.transfers`.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub struct Transfer {
@@ -898,6 +915,36 @@ impl Database {
         Ok(fixtures)
     }
 
+    /// Lists a season's fixtures that still have no recorded result, ordered by
+    /// round, leg and date.
+    ///
+    /// A fixture counts as played as soon as it has a `world.match_results`
+    /// row; its `status` column is not consulted.
+    pub async fn list_unplayed_fixtures(
+        &self,
+        world_id: &str,
+        season_id: &str,
+    ) -> Result<Vec<Fixture>, DbError> {
+        let sql = format!(
+            "SELECT {FIXTURE_COLUMNS} FROM world.fixtures fixture
+             WHERE fixture.world_id = $1 AND fixture.season_id = $2
+               AND NOT EXISTS (
+                   SELECT 1 FROM world.match_results result
+                   WHERE result.world_id = fixture.world_id
+                     AND result.fixture_id = fixture.id
+               )
+             ORDER BY fixture.\"round\", fixture.leg, fixture.match_date, fixture.id"
+        );
+
+        let fixtures = sqlx::query_as::<_, Fixture>(&sql)
+            .bind(world_id)
+            .bind(season_id)
+            .fetch_all(self.pool())
+            .await?;
+
+        Ok(fixtures)
+    }
+
     // ── match results ──────────────────────────────────────────────────────
 
     /// Records (or replaces) the result of a fixture.
@@ -950,6 +997,37 @@ impl Database {
             .await?;
 
         Ok(result)
+    }
+
+    /// Lists every result of a season joined with the fixture it belongs to.
+    ///
+    /// Rows carry the home and away clubs so callers can rebuild a table
+    /// without a second query.
+    pub async fn list_season_results(
+        &self,
+        world_id: &str,
+        season_id: &str,
+    ) -> Result<Vec<SeasonResult>, DbError> {
+        let results = sqlx::query_as::<_, SeasonResult>(
+            "SELECT result.fixture_id AS fixture_id,
+                    fixture.\"round\" AS \"round\",
+                    fixture.home_club_id AS home_club_id,
+                    fixture.away_club_id AS away_club_id,
+                    result.home_goals AS home_goals,
+                    result.away_goals AS away_goals
+             FROM world.match_results result
+             JOIN world.fixtures fixture
+               ON fixture.world_id = result.world_id
+              AND fixture.id = result.fixture_id
+             WHERE result.world_id = $1 AND fixture.season_id = $2
+             ORDER BY fixture.\"round\", fixture.leg, fixture.match_date, fixture.id",
+        )
+        .bind(world_id)
+        .bind(season_id)
+        .fetch_all(self.pool())
+        .await?;
+
+        Ok(results)
     }
 
     // ── transfers ──────────────────────────────────────────────────────────
@@ -1892,5 +1970,108 @@ mod tests {
             )
             .await;
         assert!(err.is_err());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn list_unplayed_fixtures_skips_recorded_rounds(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+        seed_season(&db, WORLD).await;
+
+        let fixture = |id: &str, round: i32, match_date: NaiveDate| NewFixture {
+            id: id.to_owned(),
+            season_id: SEASON.to_owned(),
+            round,
+            leg: 1,
+            home_club_id: CLUB_A.to_owned(),
+            away_club_id: CLUB_B.to_owned(),
+            match_date,
+            status: "scheduled".to_owned(),
+        };
+
+        db.insert_fixture(WORLD, &fixture(FIXTURE_A, 1, date(10)))
+            .await
+            .unwrap();
+        db.insert_fixture(WORLD, &fixture(FIXTURE_B, 2, date(17)))
+            .await
+            .unwrap();
+
+        db.record_match_result(
+            WORLD,
+            &NewMatchResult {
+                fixture_id: FIXTURE_A.to_owned(),
+                home_goals: 2,
+                away_goals: 1,
+                report_json: serde_json::json!({ "events": [] }),
+                digest: "digest-a".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let unplayed = db.list_unplayed_fixtures(WORLD, SEASON).await.unwrap();
+        let ids: Vec<&str> = unplayed.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, [FIXTURE_B]);
+
+        // A season without fixtures has nothing left to play.
+        assert!(
+            db.list_unplayed_fixtures(WORLD, SEASON_B)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn list_season_results_joins_fixture_clubs(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+        seed_season(&db, WORLD).await;
+
+        db.insert_fixture(
+            WORLD,
+            &NewFixture {
+                id: FIXTURE_A.to_owned(),
+                season_id: SEASON.to_owned(),
+                round: 1,
+                leg: 1,
+                home_club_id: CLUB_A.to_owned(),
+                away_club_id: CLUB_B.to_owned(),
+                match_date: date(10),
+                status: "played".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+        db.record_match_result(
+            WORLD,
+            &NewMatchResult {
+                fixture_id: FIXTURE_A.to_owned(),
+                home_goals: 3,
+                away_goals: 0,
+                report_json: serde_json::json!({ "events": [] }),
+                digest: "digest-a".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let results = db.list_season_results(WORLD, SEASON).await.unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].fixture_id, FIXTURE_A);
+        assert_eq!(results[0].round, 1);
+        assert_eq!(results[0].home_club_id, CLUB_A);
+        assert_eq!(results[0].away_club_id, CLUB_B);
+        assert_eq!(results[0].home_goals, 3);
+        assert_eq!(results[0].away_goals, 0);
+
+        assert!(
+            db.list_season_results(WORLD, SEASON_B)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 }

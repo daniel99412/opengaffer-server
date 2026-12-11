@@ -335,7 +335,7 @@ async fn host_release(db: &Database, args: &Value) -> Result<Value, RequestError
 // ── authentication ─────────────────────────────────────────────────────────
 
 /// Loads and validates a live session for `token`.
-async fn authenticate(
+pub(crate) async fn authenticate(
     db: &Database,
     token: &str,
 ) -> Result<(StoredSession, Account), RequestError> {
@@ -548,7 +548,7 @@ fn lease_ttl(args: &Value) -> Result<i64, RequestError> {
 }
 
 /// Ensures `session_id` owns an unexpired lease on `world_id`.
-async fn ensure_host_lease(
+pub(crate) async fn ensure_host_lease(
     db: &Database,
     world_id: &str,
     session_id: &str,

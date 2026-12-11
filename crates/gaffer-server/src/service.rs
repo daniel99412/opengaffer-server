@@ -21,7 +21,7 @@ pub const METHODS: &[&str] = &[
 
 /// Returns whether `name` is a database-backed request method.
 pub fn is_method(name: &str) -> bool {
-    METHODS.contains(&name) || crate::session::is_method(name)
+    METHODS.contains(&name) || crate::session::is_method(name) || crate::advance::is_method(name)
 }
 
 /// An error produced while answering a request.
@@ -51,6 +51,8 @@ pub enum RequestError {
         /// Structured details such as the current epoch and owner.
         details: Value,
     },
+    /// The season has no fixtures left to play.
+    SeasonComplete(String),
     /// No database is configured, or the query failed.
     DatabaseUnavailable(String),
     /// An unexpected server-side failure.
@@ -68,6 +70,7 @@ impl RequestError {
             Self::InviteExpired(_) => "invite_expired",
             Self::InviteExhausted(_) => "invite_exhausted",
             Self::LeaseHeld { .. } => "lease_held",
+            Self::SeasonComplete(_) => "season_complete",
             Self::DatabaseUnavailable(_) => "database_unavailable",
             Self::Internal(_) => "internal",
         }
@@ -81,6 +84,7 @@ impl RequestError {
             | Self::Unauthorized(message)
             | Self::InviteExpired(message)
             | Self::InviteExhausted(message)
+            | Self::SeasonComplete(message)
             | Self::DatabaseUnavailable(message)
             | Self::Internal(message) => message,
             Self::Conflict { message, .. } | Self::LeaseHeld { message, .. } => message,
@@ -129,6 +133,10 @@ impl RequestError {
         }
     }
 
+    pub(crate) fn season_complete(message: impl Into<String>) -> Self {
+        Self::SeasonComplete(message.into())
+    }
+
     fn unavailable(message: impl Into<String>) -> Self {
         Self::DatabaseUnavailable(message.into())
     }
@@ -161,6 +169,10 @@ pub async fn handle(
 
     if crate::session::is_method(name) {
         return crate::session::handle(db, name, args).await;
+    }
+
+    if crate::advance::is_method(name) {
+        return crate::advance::handle(db, name, args).await;
     }
 
     match name {

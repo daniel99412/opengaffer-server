@@ -8,6 +8,7 @@ argon2 = "0.5"
 chrono = { version = "0.4", features = ["serde"] }
 gaffer-core = { path = "../gaffer-core" }
 gaffer-db = { path = "../gaffer-db" }
+gaffer-sim = { path = "../gaffer-sim" }
 hex = "0.4"
 serde_json = "1"
 sha2 = "0.10"
