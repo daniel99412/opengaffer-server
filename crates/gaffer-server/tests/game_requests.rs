@@ -306,6 +306,9 @@ async fn clubs_squad_returns_club_players_and_active_contracts(pool: PgPool) {
     assert_eq!(players[0]["id"], PLAYER_A);
     assert_eq!(players[0]["name"], "Ana");
     assert_eq!(players[0]["position"], "forward");
+    assert_eq!(players[0]["age"], 25);
+    assert_eq!(players[0]["wage_cents"], 1_000_000);
+    assert_eq!(players[0]["years_remaining"], 2);
 
     let contracts = result["contracts"].as_array().expect("contracts array");
     assert_eq!(contracts.len(), 1);

@@ -4,7 +4,7 @@
 //! All queries are runtime `sqlx` queries against the pool exposed by
 //! [`gaffer_db::Database`], so responses stay read-only and stable.
 
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use gaffer_db::{Club, Contract, Database, Fixture, Player, Season};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -428,8 +428,8 @@ async fn clubs_squad(db: &Database, args: &Value) -> Result<Value, RequestError>
 
     // Bans live inside a season; expose the newest season's bans. Without a
     // season yet, every player is reported as free (`banned_matches = 0`).
-    let season_id: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM world.seasons
+    let newest_season: Option<(String, NaiveDate)> = sqlx::query_as(
+        "SELECT id, starts_on FROM world.seasons
          WHERE world_id = $1
          ORDER BY starts_on DESC, id DESC
          LIMIT 1",
@@ -437,6 +437,9 @@ async fn clubs_squad(db: &Database, args: &Value) -> Result<Value, RequestError>
     .bind(&world_id)
     .fetch_optional(db.pool())
     .await?;
+
+    let season_id = newest_season.as_ref().map(|(id, _)| id.clone());
+    let reference_date = newest_season.as_ref().map(|(_, date)| *date);
 
     let banned: HashMap<String, i32> = match season_id {
         Some(season_id) => db
@@ -458,6 +461,11 @@ async fn clubs_squad(db: &Database, args: &Value) -> Result<Value, RequestError>
         .map(|entry| (entry.player_id, entry.matches_remaining))
         .collect();
 
+    let contract_by_player: HashMap<&str, &Contract> = contracts
+        .iter()
+        .map(|contract| (contract.player_id.as_str(), contract))
+        .collect();
+
     Ok(json!({
         "club": club_value(&club),
         "players": players
@@ -465,11 +473,22 @@ async fn clubs_squad(db: &Database, args: &Value) -> Result<Value, RequestError>
             .map(|player| {
                 let banned_matches = banned.get(&player.id).copied().unwrap_or(0);
                 let injured_matches = injured.get(&player.id).copied().unwrap_or(0);
-                player_value(player, banned_matches, injured_matches)
+                let age = reference_date.map(|on| age_on(player.birth_date, on));
+                let contract = contract_by_player.get(player.id.as_str()).copied();
+                player_value(player, banned_matches, injured_matches, age, contract)
             })
             .collect::<Vec<_>>(),
         "contracts": contracts.iter().map(contract_value).collect::<Vec<_>>(),
     }))
+}
+
+/// Whole years between two calendar dates.
+fn age_on(birth: NaiveDate, on: NaiveDate) -> i32 {
+    let mut age = on.year() - birth.year();
+    if (on.month(), on.day()) < (birth.month(), birth.day()) {
+        age -= 1;
+    }
+    age
 }
 
 async fn players_search(db: &Database, args: &Value) -> Result<Value, RequestError> {
@@ -1215,15 +1234,25 @@ fn club_value(club: &Club) -> Value {
     })
 }
 
-fn player_value(player: &Player, banned_matches: i32, injured_matches: i16) -> Value {
+fn player_value(
+    player: &Player,
+    banned_matches: i32,
+    injured_matches: i16,
+    age: Option<i32>,
+    contract: Option<&Contract>,
+) -> Value {
     json!({
         "world_id": &player.world_id,
         "id": &player.id,
         "name": &player.name,
         "birth_date": player.birth_date,
+        "age": age,
         "position": &player.position,
         "ability": player.ability,
         "potential": player.potential,
+        "wage_cents": contract.map(|contract| contract.wage_cents),
+        "years_remaining": contract.map(|contract| contract.years_remaining),
+        "expires_on": contract.map(|contract| contract.expires_on),
         "banned_matches": banned_matches,
         "injured_matches": injured_matches,
         "created_at": player.created_at,
