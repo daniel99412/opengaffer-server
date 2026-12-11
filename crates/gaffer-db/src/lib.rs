@@ -9,10 +9,10 @@ mod session;
 mod transfer;
 
 pub use game::{
-    Club, Contract, ContractChange, Fixture, MatchResult, NewClub, NewContract, NewFixture,
-    NewMatchResult, NewPlayer, NewPlayerAvailability, NewSeason, NewSeasonBracket, NewStanding,
-    NewTransfer, Player, PlayerAvailability, Season, SeasonBracket, SeasonResult, Standing,
-    Transfer, UnavailablePlayer,
+    Club, ClubTactics, Contract, ContractChange, Fixture, LineupPlayer, MatchResult, NewClub,
+    NewContract, NewFixture, NewMatchResult, NewPlayer, NewPlayerAvailability, NewSeason,
+    NewSeasonBracket, NewStanding, NewTransfer, Player, PlayerAvailability, Season, SeasonBracket,
+    SeasonResult, Standing, Transfer, UnavailablePlayer,
 };
 pub use repo::{
     CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
@@ -136,7 +136,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 22);
+        assert_eq!(tables, 23);
     }
 
     #[sqlx::test(migrations = "./migrations")]

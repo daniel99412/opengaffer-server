@@ -319,6 +319,65 @@ async fn second_advance_plays_the_next_round(pool: PgPool) {
 }
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn advance_uses_stored_tactics_and_writes_results(pool: PgPool) {
+    seed(&pool, 2).await;
+    let token = login(&pool, "Memo", "caballo-verde-1").await;
+    acquire_host(&pool, &token).await;
+
+    // The host lease authorizes saving tactics for any club.
+    let starters: Vec<String> = (0..SQUAD).map(player_id).collect();
+    let saved = result(
+        request(
+            &pool,
+            "tactics.set",
+            json!({
+                "world_id": WORLD,
+                "club_id": club_id(0),
+                "formation": "4-3-3",
+                "player_ids": starters,
+                "token": &token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(saved["formation"], "4-3-3");
+    assert_eq!(saved["lineup"].as_array().unwrap().len(), SQUAD);
+
+    let body = result(
+        request(
+            &pool,
+            "world.advance",
+            json!({ "world_id": WORLD, "season_id": SEASON, "token": token }),
+        )
+        .await,
+    );
+
+    assert_eq!(body["rounds"], json!([1]));
+    assert_eq!(body["results"].as_array().unwrap().len(), 4);
+    let standings = body["standings"].as_array().expect("standings array");
+    assert_eq!(standings.len(), CLUBS);
+    assert_eq!(sum_field(standings, "played"), 8);
+
+    let persisted: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM world.match_results WHERE world_id = $1")
+            .bind(WORLD)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(persisted, 4);
+
+    let tactics: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM world.club_tactics WHERE world_id = $1 AND club_id = $2",
+    )
+    .bind(WORLD)
+    .bind(club_id(0))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tactics, 1);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
 async fn advance_can_play_several_rounds_at_once(pool: PgPool) {
     seed(&pool, 3).await;
     let token = login(&pool, "Memo", "caballo-verde-1").await;

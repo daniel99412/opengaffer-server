@@ -29,6 +29,7 @@ pub fn is_method(name: &str) -> bool {
         || crate::advance::is_method(name)
         || crate::offseason::is_method(name)
         || crate::transfers::is_method(name)
+        || crate::tactics::is_method(name)
         || crate::ai_market::is_method(name)
         || crate::ai_contracts::is_method(name)
 }
@@ -266,6 +267,10 @@ pub async fn handle(
 
     if crate::transfers::is_method(name) {
         return crate::transfers::handle(db, name, args).await;
+    }
+
+    if crate::tactics::is_method(name) {
+        return crate::tactics::handle(db, name, args).await;
     }
 
     if crate::ai_market::is_method(name) {
