@@ -1,0 +1,300 @@
+{
+  "name": "Liga MX 2024/25 (sample)",
+  "season": "2024/25",
+  "retrieved_at": "2026-01-01T00:00:00Z",
+  "competition": {
+    "name": "Liga MX",
+    "short_name": "LIGA MX",
+    "slug": "liga_mx",
+    "tier": 1,
+    "kind": "league"
+  },
+  "clubs": [
+    {
+      "name": "CF América",
+      "short_name": "América",
+      "city": "Ciudad de México",
+      "wikidata": "Q459090"
+    },
+    {
+      "name": "Deportivo Guadalajara",
+      "short_name": "Chivas",
+      "city": "Guadalajara",
+      "wikidata": "Q503321"
+    },
+    {
+      "name": "Cruz Azul",
+      "short_name": "Cruz Azul",
+      "city": "Ciudad de México",
+      "wikidata": "Q845859"
+    },
+    {
+      "name": "Pumas UNAM",
+      "short_name": "Pumas",
+      "city": "Ciudad de México",
+      "wikidata": "Q1143000"
+    },
+    {
+      "name": "UANL Tigres",
+      "short_name": "Tigres",
+      "city": "San Nicolás de los Garza",
+      "wikidata": "Q849823"
+    },
+    {
+      "name": "CF Monterrey",
+      "short_name": "Rayados",
+      "city": "Monterrey",
+      "wikidata": "Q768253"
+    }
+  ],
+  "matches": [
+    {
+      "date": "2024-07-13",
+      "team1": "CF Monterrey",
+      "team2": "Cruz Azul",
+      "round": "Apertura, Matchday 2",
+      "score": {
+        "ht": [
+          0,
+          2
+        ],
+        "ft": [
+          0,
+          4
+        ]
+      }
+    },
+    {
+      "date": "2024-07-17",
+      "team1": "UANL Tigres",
+      "team2": "CF América",
+      "round": "Apertura, Matchday 3",
+      "score": {
+        "ht": [
+          0,
+          0
+        ],
+        "ft": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "date": "2024-08-24",
+      "team1": "UANL Tigres",
+      "team2": "Deportivo Guadalajara",
+      "round": "Apertura, Matchday 5",
+      "score": {
+        "ht": [
+          0,
+          0
+        ],
+        "ft": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "date": "2024-08-31",
+      "team1": "Cruz Azul",
+      "team2": "CF América",
+      "round": "Apertura, Matchday 6",
+      "score": {
+        "ht": [
+          2,
+          1
+        ],
+        "ft": [
+          4,
+          1
+        ]
+      }
+    },
+    {
+      "date": "2024-09-01",
+      "team1": "Pumas UNAM",
+      "team2": "UANL Tigres",
+      "round": "Apertura, Matchday 6",
+      "score": {
+        "ht": [
+          1,
+          2
+        ],
+        "ft": [
+          1,
+          3
+        ]
+      }
+    },
+    {
+      "date": "2024-09-14",
+      "team1": "CF América",
+      "team2": "Deportivo Guadalajara",
+      "round": "Apertura, Matchday 7",
+      "score": {
+        "ht": [
+          1,
+          0
+        ],
+        "ft": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "date": "2024-09-21",
+      "team1": "Cruz Azul",
+      "team2": "Deportivo Guadalajara",
+      "round": "Apertura, Matchday 9",
+      "score": {
+        "ht": [
+          0,
+          0
+        ],
+        "ft": [
+          1,
+          0
+        ]
+      }
+    },
+    {
+      "date": "2024-09-28",
+      "team1": "Deportivo Guadalajara",
+      "team2": "CF Monterrey",
+      "round": "Apertura, Matchday 10",
+      "score": {
+        "ht": [
+          1,
+          0
+        ],
+        "ft": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "date": "2024-09-29",
+      "team1": "CF América",
+      "team2": "Pumas UNAM",
+      "round": "Apertura, Matchday 10",
+      "score": {
+        "ht": [
+          0,
+          1
+        ],
+        "ft": [
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "date": "2024-10-19",
+      "team1": "CF Monterrey",
+      "team2": "UANL Tigres",
+      "round": "Apertura, Matchday 12",
+      "score": {
+        "ht": [
+          3,
+          2
+        ],
+        "ft": [
+          4,
+          2
+        ]
+      }
+    },
+    {
+      "date": "2024-10-23",
+      "team1": "CF Monterrey",
+      "team2": "Pumas UNAM",
+      "round": "Apertura, Matchday 13",
+      "score": {
+        "ft": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "date": "2024-10-26",
+      "team1": "Pumas UNAM",
+      "team2": "Cruz Azul",
+      "round": "Apertura, Matchday 14",
+      "score": {
+        "ht": [
+          0,
+          2
+        ],
+        "ft": [
+          0,
+          2
+        ]
+      }
+    },
+    {
+      "date": "2024-10-27",
+      "team1": "CF América",
+      "team2": "CF Monterrey",
+      "round": "Apertura, Matchday 14",
+      "score": {
+        "ht": [
+          0,
+          0
+        ],
+        "ft": [
+          2,
+          1
+        ]
+      }
+    },
+    {
+      "date": "2024-11-02",
+      "team1": "Deportivo Guadalajara",
+      "team2": "Pumas UNAM",
+      "round": "Apertura, Matchday 15",
+      "score": {
+        "ft": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "date": "2024-11-09",
+      "team1": "Cruz Azul",
+      "team2": "UANL Tigres",
+      "round": "Apertura, Matchday 17",
+      "score": {
+        "ht": [
+          0,
+          0
+        ],
+        "ft": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "date": "2024-11-28",
+      "team1": "CF Monterrey",
+      "team2": "Pumas UNAM",
+      "round": "Apertura Playoffs, Quarterfinals",
+      "score": {
+        "ht": [
+          0,
+          0
+        ],
+        "ft": [
+          1,
+          0
+        ]
+      }
+    }
+  ]
+}

@@ -14,7 +14,10 @@ use crate::model::DataPack;
 /// file per competition (`rules/<slug>.json`). Files are written in a fixed
 /// order with a trailing newline, and the input vectors are already sorted and
 /// deterministic, so repeated runs produce identical bytes.
-pub fn write_demo_pack(pack: &DataPack, dir: &Path) -> Result<(), CatalogError> {
+///
+/// The writer is source-agnostic: it serialises demo packs and real packs built
+/// by [`crate::build_real_pack`] with the same layout.
+pub fn write_data_pack(pack: &DataPack, dir: &Path) -> Result<(), CatalogError> {
     create_dir(dir)?;
 
     write_json(&dir.join("manifest.json"), &pack.manifest)?;
@@ -36,6 +39,13 @@ pub fn write_demo_pack(pack: &DataPack, dir: &Path) -> Result<(), CatalogError> 
     }
 
     Ok(())
+}
+
+/// Backwards-compatible alias for [`write_data_pack`].
+///
+/// Kept so the original demo workflow and its tests keep working unchanged.
+pub fn write_demo_pack(pack: &DataPack, dir: &Path) -> Result<(), CatalogError> {
+    write_data_pack(pack, dir)
 }
 
 fn create_dir(path: &Path) -> Result<(), CatalogError> {

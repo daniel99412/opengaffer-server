@@ -1,17 +1,21 @@
 //! Ingesta, normalización, ratings y data packs.
 //!
-//! The crate currently ships a deterministic demo builder: [`build_demo_pack`]
-//! produces a self-contained, fictional Mexico data pack (Liga MX, Copa MX and
-//! the Sub-21/Sub-19 mirror teams), [`write_demo_pack`] serialises it as pretty
-//! JSON under `catalog/seed/`, and [`load_data_pack`] reads that layout back
-//! into a validated [`DataPack`].
+//! The crate ships two builders:
 //!
-//! The same types are meant to feed the PostgreSQL catalog later, so every
-//! derived row keeps its provenance (`source`, `method`, `confidence`) and every
-//! rule set is stored as a [`gaffer_rules::CompetitionDefinition`] that passes
-//! [`gaffer_rules::CompetitionDefinition::validate`].
+//! - [`build_demo_pack`] produces a self-contained, fictional Mexico data pack
+//!   (Liga MX, Copa MX and the Sub-21/Sub-19 mirror teams). It is deterministic
+//!   in a seed and kept as the offline demo.
+//! - [`build_real_pack`] normalizes local open-data fixtures loaded through
+//!   [`load_real_sources`] (OpenFootball + Wikidata) into the same [`DataPack`]
+//!   model, attaching [`Provenance`] to every imported row.
 //!
-//! Everything is a pure function of a seed: no clock, no network, no database.
+//! [`write_data_pack`] serialises either pack as pretty JSON under a directory
+//! and [`load_data_pack`] reads that layout back into a validated [`DataPack`].
+//! Every rule set is stored as a [`gaffer_rules::CompetitionDefinition`] that
+//! passes [`gaffer_rules::CompetitionDefinition::validate`].
+//!
+//! Everything is a pure function of a seed and local files: no clock, no
+//! network, no database.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs)]
@@ -20,6 +24,8 @@ mod error;
 mod generate;
 mod load;
 mod model;
+mod real;
+mod source;
 mod util;
 mod write;
 
@@ -27,7 +33,14 @@ pub use error::CatalogError;
 pub use generate::{DEFAULT_SEED, build_demo_pack};
 pub use load::load_data_pack;
 pub use model::*;
-pub use write::write_demo_pack;
+pub use real::{REAL_RATING_MODEL, build_real_pack};
+pub use source::{
+    Ingested, OpenFootballAdapter, OpenFootballClub, OpenFootballCompetition, OpenFootballData,
+    OpenFootballMatch, OpenFootballScore, RealSources, SourceAdapter, WikidataAdapter,
+    WikidataClaim, WikidataData, WikidataDatavalue, WikidataEntity, WikidataLabel,
+    WikidataQuantity, WikidataSnak, load_real_sources, normalize_time,
+};
+pub use write::{write_data_pack, write_demo_pack};
 
 /// Fixed creation timestamp written into the manifest and the rules.
 ///

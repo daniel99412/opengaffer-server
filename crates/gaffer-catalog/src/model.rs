@@ -74,6 +74,8 @@ pub enum Source {
     UserSupplied,
     /// The value was estimated by a model or a generator.
     Estimated,
+    /// The value was imported from an open data source.
+    Open,
 }
 
 /// Method used to derive a value.
@@ -100,6 +102,29 @@ pub enum Confidence {
     Medium,
     /// Weak or synthetic evidence.
     Low,
+}
+
+/// Full provenance record attached to a row derived from external data.
+///
+/// The older [`Source`]/[`Confidence`] pair on every row remains for backwards
+/// compatibility with packs generated before real ingestion existed. This
+/// richer record adds the concrete source identifier, the derivation method and
+/// optional timing/evidence so a row can be audited without guessing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Provenance {
+    /// Stable identifier of the source (`wikidata`, `openfootball` or a
+    /// composite such as `wikidata+openfootball`).
+    pub source_id: String,
+    /// How the row was produced.
+    pub method: Method,
+    /// Confidence in the row.
+    pub confidence: Confidence,
+    /// Timestamp of the source snapshot that fed the row, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    /// Free-form evidence supporting the row (QIDs, match counts, metrics).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<String>,
 }
 
 /// Player position using OpenGaffer's own vocabulary.
@@ -204,6 +229,9 @@ pub struct Nation {
     pub code: String,
     /// Confederation the nation belongs to.
     pub confederation: String,
+    /// Full provenance of the nation record, when imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 /// Competition registered in the catalog.
@@ -234,6 +262,9 @@ pub struct Competition {
     pub mirror_of: Option<String>,
     /// Versioned rule set consumed by [`gaffer_rules`].
     pub definition: CompetitionDefinition,
+    /// Full provenance of the competition record, when imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 /// A club (the organisation, not a single team).
@@ -261,6 +292,9 @@ pub struct Club {
     pub source: Source,
     /// Confidence of the club record.
     pub confidence: Confidence,
+    /// Full provenance of the club record, when imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 /// A team fielded by a club in one or more competitions.
@@ -286,6 +320,9 @@ pub struct Team {
     pub source: Source,
     /// Confidence of the team record.
     pub confidence: Confidence,
+    /// Full provenance of the team record, when imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 /// A person (player or staff member).
@@ -320,6 +357,9 @@ pub struct Person {
     pub source: Source,
     /// Confidence of the person record.
     pub confidence: Confidence,
+    /// Full provenance of the person record, when imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 /// Contract seed linking a person to a club and team.
@@ -347,6 +387,9 @@ pub struct ContractSeed {
     pub source: Source,
     /// Confidence of the contract seed.
     pub confidence: Confidence,
+    /// Full provenance of the contract seed, when imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 /// Derived rating for a person.
@@ -370,6 +413,9 @@ pub struct Rating {
     pub confidence: Confidence,
     /// Timestamp the rating was computed at.
     pub computed_at: String,
+    /// Full provenance of the rating, when imported.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<Provenance>,
 }
 
 /// Description of an input source recorded in the manifest.
@@ -381,6 +427,9 @@ pub struct SourceInfo {
     pub url: String,
     /// License or usage note.
     pub license: String,
+    /// Timestamp of the source snapshot, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retrieved_at: Option<String>,
 }
 
 /// Number of rows in every file of the pack.

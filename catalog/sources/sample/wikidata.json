@@ -1,0 +1,1775 @@
+{
+  "retrieved_at": "2026-01-01T00:00:00Z",
+  "entities": [
+    {
+      "id": "Q96",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "México"
+        },
+        "en": {
+          "language": "en",
+          "value": "Mexico"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 6256,
+                  "id": "Q6256"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q142",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Francia"
+        },
+        "en": {
+          "language": "en",
+          "value": "France"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 6256,
+                  "id": "Q6256"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q29",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "España"
+        },
+        "en": {
+          "language": "en",
+          "value": "Spain"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 6256,
+                  "id": "Q6256"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q414",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Argentina"
+        },
+        "en": {
+          "language": "en",
+          "value": "Argentina"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 6256,
+                  "id": "Q6256"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q764690",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Primera División de México"
+        },
+        "en": {
+          "language": "en",
+          "value": "Liga MX"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q1489",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Ciudad de México"
+        },
+        "en": {
+          "language": "en",
+          "value": "Mexico City"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q9022",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Guadalajara"
+        },
+        "en": {
+          "language": "en",
+          "value": "Guadalajara"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q81033",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Monterrey"
+        },
+        "en": {
+          "language": "en",
+          "value": "Monterrey"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q201330",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "guardameta"
+        },
+        "en": {
+          "language": "en",
+          "value": "goalkeeper"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q336286",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "defensa"
+        },
+        "en": {
+          "language": "en",
+          "value": "defender"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q193592",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "centrocampista"
+        },
+        "en": {
+          "language": "en",
+          "value": "midfielder"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q280658",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "delantero"
+        },
+        "en": {
+          "language": "en",
+          "value": "forward"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q8025128",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "extremo izquierdo"
+        },
+        "en": {
+          "language": "en",
+          "value": "wing half"
+        }
+      },
+      "claims": {}
+    },
+    {
+      "id": "Q459090",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Club de Fútbol América"
+        },
+        "en": {
+          "language": "en",
+          "value": "Club América"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 476028,
+                  "id": "Q476028"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P17": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P118": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P118",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 764690,
+                  "id": "Q764690"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P159": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P159",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 1489,
+                  "id": "Q1489"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q503321",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Club Deportivo Guadalajara"
+        },
+        "en": {
+          "language": "en",
+          "value": "C.D. Guadalajara"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 476028,
+                  "id": "Q476028"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P17": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P118": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P118",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 764690,
+                  "id": "Q764690"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P159": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P159",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 9022,
+                  "id": "Q9022"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q845859",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Club de Futbol Cruz Azul"
+        },
+        "en": {
+          "language": "en",
+          "value": "Cruz Azul"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 476028,
+                  "id": "Q476028"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P17": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P118": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P118",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 764690,
+                  "id": "Q764690"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P159": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P159",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 1489,
+                  "id": "Q1489"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q1143000",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Club Universidad Nacional"
+        },
+        "en": {
+          "language": "en",
+          "value": "Pumas UNAM"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 476028,
+                  "id": "Q476028"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P17": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P118": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P118",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 764690,
+                  "id": "Q764690"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P159": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P159",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 1489,
+                  "id": "Q1489"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q849823",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Tigres de la UANL"
+        },
+        "en": {
+          "language": "en",
+          "value": "Tigres UANL"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 476028,
+                  "id": "Q476028"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P17": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P118": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P118",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 764690,
+                  "id": "Q764690"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q768253",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Club de Fútbol Monterrey"
+        },
+        "en": {
+          "language": "en",
+          "value": "C.F. Monterrey"
+        }
+      },
+      "claims": {
+        "P31": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P31",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 476028,
+                  "id": "Q476028"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P17": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P17",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P118": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P118",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 764690,
+                  "id": "Q764690"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P159": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P159",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 81033,
+                  "id": "Q81033"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q215522",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Guillermo Ochoa"
+        },
+        "en": {
+          "language": "en",
+          "value": "Guillermo Ochoa"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1985-07-13T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 201330,
+                  "id": "Q201330"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+183",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 459090,
+                  "id": "Q459090"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q18719813",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Henry Martín"
+        },
+        "en": {
+          "language": "en",
+          "value": "Henry Martín"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1992-11-18T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 280658,
+                  "id": "Q280658"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+177",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 459090,
+                  "id": "Q459090"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q50820392",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "César Huerta"
+        },
+        "en": {
+          "language": "en",
+          "value": "César Huerta"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+2000-12-03T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 193592,
+                  "id": "Q193592"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+171",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 503321,
+                  "id": "Q503321"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q1940",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "André-Pierre Gignac"
+        },
+        "en": {
+          "language": "en",
+          "value": "André-Pierre Gignac"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 142,
+                  "id": "Q142"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          },
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1985-12-05T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 280658,
+                  "id": "Q280658"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+187",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 849823,
+                  "id": "Q849823"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q19422",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Sergio Canales Madrazo"
+        },
+        "en": {
+          "language": "en",
+          "value": "Sergio Canales Madrazo"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 29,
+                  "id": "Q29"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1991-02-16T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 193592,
+                  "id": "Q193592"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+180",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 768253,
+                  "id": "Q768253"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q60215828",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Charly Rodríguez"
+        },
+        "en": {
+          "language": "en",
+          "value": "Carlos Alberto Rodríguez"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1997-01-03T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 193592,
+                  "id": "Q193592"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+1.71",
+                  "unit": "http://www.wikidata.org/entity/Q11573"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 768253,
+                  "id": "Q768253"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q530450",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "José de Jesús Corona"
+        },
+        "en": {
+          "language": "en",
+          "value": "José de Jesús Corona"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1981-01-26T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 201330,
+                  "id": "Q201330"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+181",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 845859,
+                  "id": "Q845859"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q1752798",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Julio César Domínguez"
+        },
+        "en": {
+          "language": "en",
+          "value": "Julio Domínguez"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1987-11-08T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 336286,
+                  "id": "Q336286"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+170",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 845859,
+                  "id": "Q845859"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q16236140",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Nicolás Freire"
+        },
+        "en": {
+          "language": "en",
+          "value": "Nicolás Freire"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 414,
+                  "id": "Q414"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1994-02-18T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 336286,
+                  "id": "Q336286"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+186",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 1143000,
+                  "id": "Q1143000"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "Q22092356",
+      "labels": {
+        "es": {
+          "language": "es",
+          "value": "Jesús Daniel Gallardo Vasconcelos"
+        },
+        "en": {
+          "language": "en",
+          "value": "Jesús Gallardo"
+        }
+      },
+      "claims": {
+        "P27": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P27",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 96,
+                  "id": "Q96"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P569": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P569",
+              "datatype": "time",
+              "datavalue": {
+                "value": {
+                  "time": "+1994-08-15T00:00:00Z",
+                  "timezone": 0,
+                  "before": 0,
+                  "after": 0,
+                  "precision": 11,
+                  "calendarmodel": "http://www.wikidata.org/entity/Q1985727"
+                },
+                "type": "time"
+              }
+            }
+          }
+        ],
+        "P413": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P413",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 8025128,
+                  "id": "Q8025128"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ],
+        "P2048": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P2048",
+              "datatype": "quantity",
+              "datavalue": {
+                "value": {
+                  "amount": "+177",
+                  "unit": "http://www.wikidata.org/entity/Q174728"
+                },
+                "type": "quantity"
+              }
+            }
+          }
+        ],
+        "P54": [
+          {
+            "mainsnak": {
+              "snaktype": "value",
+              "property": "P54",
+              "datatype": "wikibase-item",
+              "datavalue": {
+                "value": {
+                  "entity-type": "item",
+                  "numeric-id": 1143000,
+                  "id": "Q1143000"
+                },
+                "type": "wikibase-entityid"
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}
