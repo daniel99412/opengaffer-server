@@ -21,6 +21,7 @@ pub const METHODS: &[&str] = &[
     "season.summary",
     "liguilla.bracket",
     "matches.report",
+    "fixtures.list",
 ];
 
 /// Returns whether `name` is a database-backed request method.
@@ -318,6 +319,7 @@ pub async fn handle(
         "season.summary" => season_summary(db, args).await,
         "liguilla.bracket" => liguilla_bracket(db, args).await,
         "matches.report" => match_report(db, args).await,
+        "fixtures.list" => fixtures_list(db, args).await,
         other => Err(RequestError::Internal(format!(
             "request method not routed: {other}"
         ))),
@@ -1066,6 +1068,129 @@ async fn match_report(db: &Database, args: &Value) -> Result<Value, RequestError
     }))
 }
 
+/// Lists a season's fixtures with club names and, when played, the score.
+///
+/// A fixture counts as played as soon as it has a `world.match_results` row;
+/// its `status` column is not consulted. The reported `status` therefore
+/// mirrors that derived state (`played` or `scheduled`), not the legacy
+/// persisted column.
+async fn fixtures_list(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    ensure_world(db, &world_id).await?;
+
+    let season_id = match optional_id(args, "season_id")? {
+        Some(season_id) => {
+            ensure_season(db, &world_id, &season_id).await?;
+            season_id
+        }
+        None => {
+            let newest: Option<String> = sqlx::query_scalar(
+                "SELECT id FROM world.seasons
+                 WHERE world_id = $1
+                 ORDER BY starts_on DESC, id DESC
+                 LIMIT 1",
+            )
+            .bind(&world_id)
+            .fetch_optional(db.pool())
+            .await?;
+
+            newest.ok_or_else(|| {
+                RequestError::not_found(format!("season not found for world: {world_id}"))
+            })?
+        }
+    };
+
+    let club_id = optional_id(args, "club_id")?;
+    if let Some(club_id) = club_id.as_deref() {
+        db.load_club(&world_id, club_id)
+            .await?
+            .ok_or_else(|| RequestError::not_found(format!("club not found: {club_id}")))?;
+    }
+
+    let status = optional_text(args, "status")?.unwrap_or_else(|| "all".to_owned());
+    let played_filter = match status.as_str() {
+        "all" => None,
+        "scheduled" => Some(false),
+        "played" => Some(true),
+        other => {
+            return Err(RequestError::invalid_args(format!(
+                "`status` must be scheduled, played or all, got `{other}`"
+            )));
+        }
+    };
+
+    let limit = optional_int(args, "limit", 1, Some(200))?.unwrap_or(100);
+
+    let rows = sqlx::query_as::<_, FixtureListRow>(
+        "SELECT fixture.id AS fixture_id,
+                fixture.season_id AS season_id,
+                fixture.\"round\" AS round,
+                fixture.leg AS leg,
+                fixture.match_date AS match_date,
+                fixture.home_club_id AS home_club_id,
+                home.name AS home_club_name,
+                fixture.away_club_id AS away_club_id,
+                away.name AS away_club_name,
+                result.home_goals AS home_goals,
+                result.away_goals AS away_goals,
+                (result.fixture_id IS NOT NULL) AS played
+         FROM world.fixtures fixture
+         JOIN world.clubs home
+           ON home.world_id = fixture.world_id
+          AND home.id = fixture.home_club_id
+         JOIN world.clubs away
+           ON away.world_id = fixture.world_id
+          AND away.id = fixture.away_club_id
+         LEFT JOIN world.match_results result
+           ON result.world_id = fixture.world_id
+          AND result.fixture_id = fixture.id
+         WHERE fixture.world_id = $1
+           AND fixture.season_id = $2
+           AND ($3::text IS NULL
+                OR fixture.home_club_id = $3
+                OR fixture.away_club_id = $3)
+           AND ($4::boolean IS NULL
+                OR ($4::boolean AND result.fixture_id IS NOT NULL)
+                OR (NOT $4::boolean AND result.fixture_id IS NULL))
+         ORDER BY fixture.\"round\", fixture.leg, fixture.match_date, fixture.id
+         LIMIT $5",
+    )
+    .bind(&world_id)
+    .bind(&season_id)
+    .bind(club_id.as_deref())
+    .bind(played_filter)
+    .bind(limit)
+    .fetch_all(db.pool())
+    .await?;
+
+    let fixtures: Vec<Value> = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "fixture_id": &row.fixture_id,
+                "season_id": &row.season_id,
+                "round": row.round,
+                "leg": row.leg,
+                "match_date": row.match_date,
+                "status": if row.played { "played" } else { "scheduled" },
+                "home_club_id": &row.home_club_id,
+                "home_club_name": &row.home_club_name,
+                "away_club_id": &row.away_club_id,
+                "away_club_name": &row.away_club_name,
+                "home_goals": row.home_goals,
+                "away_goals": row.away_goals,
+                "played": row.played,
+            })
+        })
+        .collect();
+
+    Ok(json!({
+        "world_id": world_id,
+        "season_id": season_id,
+        "fixtures": fixtures,
+    }))
+}
+
 // ── players.search query ───────────────────────────────────────────────────
 
 /// Valid positions accepted by `players.search`.
@@ -1327,6 +1452,22 @@ struct TransferRow {
     fee_cents: i64,
     wage_cents: i64,
     created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct FixtureListRow {
+    fixture_id: String,
+    season_id: String,
+    round: i32,
+    leg: i16,
+    match_date: NaiveDate,
+    home_club_id: String,
+    home_club_name: String,
+    away_club_id: String,
+    away_club_name: String,
+    home_goals: Option<i16>,
+    away_goals: Option<i16>,
+    played: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]
