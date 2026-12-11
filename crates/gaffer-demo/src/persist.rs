@@ -219,6 +219,10 @@ pub struct PersistSummary {
     pub transfers: usize,
     /// Availability rows written (injuries plus suspensions).
     pub availability: usize,
+    /// Seasons requested for the career.
+    pub planned_seasons: usize,
+    /// Seasons actually written to PostgreSQL.
+    pub persisted_seasons: usize,
 }
 
 impl PersistSummary {
@@ -236,6 +240,13 @@ impl PersistSummary {
         let _ = writeln!(out, "  standings       {}", self.standings);
         let _ = writeln!(out, "  transfers       {}", self.transfers);
         let _ = writeln!(out, "  availability    {}", self.availability);
+        if self.planned_seasons > self.persisted_seasons {
+            let _ = writeln!(
+                out,
+                "note: the career requested {} seasons but gaffer-db persistence is single-season; only season {} was written",
+                self.planned_seasons, self.persisted_seasons
+            );
+        }
         let _ = writeln!(out, "verify with:");
         let _ = writeln!(
             out,
@@ -262,6 +273,7 @@ pub async fn persist_season(
     config: DemoConfig,
     world_id: Option<String>,
 ) -> Result<PersistSummary, DemoError> {
+    let planned_seasons = config.seasons.clamp(1, 10);
     let artifacts = crate::play(config)?;
 
     let world_id = match world_id {
@@ -281,7 +293,10 @@ pub async fn persist_season(
     )
     .await?;
 
-    write_season(db, &world_id, config, artifacts).await
+    let mut summary = write_season(db, &world_id, config, artifacts).await?;
+    summary.planned_seasons = planned_seasons;
+    summary.persisted_seasons = 1;
+    Ok(summary)
 }
 
 async fn write_season(
@@ -344,7 +359,7 @@ async fn write_season(
                 birth_date: birth_date(&player.id),
                 position: position_name(player.position).to_owned(),
                 ability: i16::from(player.ability),
-                potential: potential(player.ability, &player.id),
+                potential: i16::from(player.potential),
             },
         )
         .await?;
@@ -580,6 +595,8 @@ async fn write_season(
         standings: standing_count,
         transfers: transfer_count,
         availability: availability_count,
+        planned_seasons: 1,
+        persisted_seasons: 1,
     })
 }
 
@@ -658,6 +675,7 @@ fn birth_date(player_id: &str) -> NaiveDate {
 }
 
 /// Potential: current ability plus a deterministic, capped headroom.
+#[cfg(test)]
 fn potential(ability: u8, player_id: &str) -> i16 {
     let headroom = (hash_str(player_id) % 9) as i16;
     (i16::from(ability) + headroom).min(100)

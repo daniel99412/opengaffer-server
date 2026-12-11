@@ -15,15 +15,18 @@ use crate::world::World;
 /// Passes over the clubs; each pass allows at most one signing per club.
 const PASSES: usize = 3;
 /// Hard cap on squad size during the window.
-const MAX_SQUAD: usize = 24;
+const MAX_SQUAD: usize = 28;
 
-/// Runs the whole transfer window and returns the moves in execution order,
-/// both as display records and as structured persistence artifacts.
+/// Runs the whole transfer window for one season and returns the moves in
+/// execution order, both as display records and as structured persistence
+/// artifacts.
 pub(crate) fn run_transfer_window(
     world: &mut World,
     seed: u64,
+    season: usize,
 ) -> (Vec<TransferRecord>, Vec<TransferMove>) {
-    let mut rng = Rng::from_seed(mix_seed(seed, 0x7A11_0001));
+    world.begin_window();
+    let mut rng = Rng::from_seed(mix_seed(seed, 0x7A11_0001 + season as u64 * 2));
     let mut records = Vec::new();
     let mut moves = Vec::new();
 
@@ -31,7 +34,7 @@ pub(crate) fn run_transfer_window(
         let mut order: Vec<usize> = (0..world.clubs.len()).collect();
         rng.shuffle(&mut order);
         for &buyer in &order {
-            if let Some((record, movement)) = attempt_signing(world, buyer, &mut rng) {
+            if let Some((record, movement)) = attempt_signing(world, buyer, season, &mut rng) {
                 records.push(record);
                 moves.push(movement);
             }
@@ -44,6 +47,7 @@ pub(crate) fn run_transfer_window(
 fn attempt_signing(
     world: &mut World,
     buyer: usize,
+    season: usize,
     rng: &mut Rng,
 ) -> Option<(TransferRecord, TransferMove)> {
     if world.clubs[buyer].squad.len() >= MAX_SQUAD {
@@ -52,7 +56,7 @@ fn attempt_signing(
 
     let position = target_position(world, buyer);
     let (candidate, fee) = best_candidate(world, buyer, position)?;
-    Some(complete_transfer(world, buyer, candidate, fee, rng))
+    Some(complete_transfer(world, buyer, candidate, fee, season, rng))
 }
 
 /// The position group a club most wants to reinforce.
@@ -199,6 +203,7 @@ fn complete_transfer(
     buyer: usize,
     player: usize,
     fee: i64,
+    season: usize,
     rng: &mut Rng,
 ) -> (TransferRecord, TransferMove) {
     let player_id = world.players[player].id.clone();
@@ -223,6 +228,8 @@ fn complete_transfer(
     world.transferred[player] = true;
 
     let record = TransferRecord {
+        season: season + 1,
+        player_id: player_id.clone(),
         player: player_name,
         from,
         to,

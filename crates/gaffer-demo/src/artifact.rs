@@ -7,7 +7,7 @@
 
 use gaffer_sim::MatchReport;
 
-use crate::model::SeasonReport;
+use crate::model::{CupReport, ScorerLine, SeasonReport, TableLine, TransferRecord};
 use crate::world::World;
 
 /// A simulated match together with the fixture metadata needed to persist it.
@@ -36,6 +36,38 @@ pub(crate) struct TransferMove {
     pub(crate) fee: i64,
     /// Wage in thousands per year after the move.
     pub(crate) wage: i64,
+}
+
+/// The competitive core of a season, before the offseason rewrites the world.
+pub(crate) struct SeasonCore {
+    /// Completed transfers in chronological order.
+    pub(crate) transfers: Vec<TransferRecord>,
+    /// Transfers with demo ids, aligned with [`Self::transfers`].
+    pub(crate) transfer_moves: Vec<TransferMove>,
+    /// Final league table.
+    pub(crate) table: Vec<TableLine>,
+    /// Top scorers.
+    pub(crate) top_scorers: Vec<ScorerLine>,
+    /// Liguilla bracket.
+    pub(crate) cup: CupReport,
+    /// Overall champion.
+    pub(crate) champion: Option<String>,
+    /// League fixtures played.
+    pub(crate) league_matches: usize,
+    /// Liguilla matches played.
+    pub(crate) cup_matches: usize,
+    /// Goals scored.
+    pub(crate) goals: u32,
+    /// Yellow cards.
+    pub(crate) yellow_cards: u32,
+    /// Red cards.
+    pub(crate) red_cards: u32,
+    /// Injuries.
+    pub(crate) injuries: u32,
+    /// Every league and Liguilla match, in playing order.
+    pub(crate) matches: Vec<PlayedMatch>,
+    /// Per-player goal tally for the season.
+    pub(crate) tally: Vec<u32>,
 }
 
 /// Everything a played season produces before it is rendered or persisted.

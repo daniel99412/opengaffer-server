@@ -1,15 +1,15 @@
-//! CLI entry point for the OpenGaffer season demo.
+//! CLI entry point for the OpenGaffer career demo.
 
 use std::process::ExitCode;
 
 use gaffer_db::Database;
-use gaffer_demo::{DemoConfig, persist_season, render, run_demo};
+use gaffer_demo::{DemoConfig, persist_season, render_career, run_career};
 
 /// Parsed command line.
 struct Cli {
-    /// Season generation settings.
+    /// Career generation settings.
     config: DemoConfig,
-    /// Write the played season into PostgreSQL instead of only printing it.
+    /// Write the first season into PostgreSQL instead of only printing it.
     persist: bool,
     /// Optional existing world id to persist into.
     world_id: Option<String>,
@@ -20,7 +20,7 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(reason) => {
             eprintln!("gaffer-demo: {reason}");
-            eprintln!("usage: gaffer-demo [--seed N] [--clubs N] [--persist [--world-id ID]]");
+            eprintln!("{USAGE}");
             return ExitCode::from(2);
         }
     };
@@ -48,9 +48,9 @@ async fn run(cli: Cli) -> ExitCode {
 }
 
 fn render_only(config: DemoConfig) -> ExitCode {
-    match run_demo(config) {
-        Ok(report) => {
-            print!("{}", render(&report));
+    match run_career(config) {
+        Ok(career) => {
+            print!("{}", render_career(&career));
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -81,6 +81,9 @@ async fn persist(cli: Cli) -> ExitCode {
     }
 }
 
+const USAGE: &str =
+    "usage: gaffer-demo [--seed N] [--clubs N] [--seasons N] [--persist [--world-id ID]]";
+
 fn parse_args() -> Result<Cli, String> {
     let mut cli = Cli {
         config: DemoConfig::default(),
@@ -103,16 +106,31 @@ fn parse_args() -> Result<Cli, String> {
                     .parse()
                     .map_err(|_| format!("invalid club count `{value}`"))?;
             }
+            "--seasons" => {
+                let value = args.next().ok_or("--seasons needs a value")?;
+                let seasons: usize = value
+                    .parse()
+                    .map_err(|_| format!("invalid season count `{value}`"))?;
+                if !(1..=10).contains(&seasons) {
+                    return Err(format!(
+                        "season count must be between 1 and 10, got {seasons}"
+                    ));
+                }
+                cli.config.seasons = seasons;
+            }
             "--persist" => cli.persist = true,
             "--world-id" => {
                 let value = args.next().ok_or("--world-id needs a value")?;
                 cli.world_id = Some(value);
             }
             "--help" | "-h" => {
-                println!("usage: gaffer-demo [--seed N] [--clubs N] [--persist [--world-id ID]]");
+                println!("{USAGE}");
                 println!("  --seed N       master seed (default 42)");
                 println!("  --clubs N      number of clubs, 8..=20 (default 18)");
-                println!("  --persist      play the season and write it into PostgreSQL");
+                println!("  --seasons N    number of seasons, 1..=10 (default 3)");
+                println!(
+                    "  --persist      play the career and write the first season into PostgreSQL"
+                );
                 println!(
                     "  --world-id ID  reuse an existing 26-character world id (needs --persist)"
                 );
