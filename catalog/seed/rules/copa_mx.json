@@ -1,0 +1,51 @@
+{
+  "id": "01KDVDNA00YA1T7PNRT0000003",
+  "name": "Copa MX",
+  "version": 1,
+  "phases": [
+    {
+      "id": "grupos",
+      "name": "Fase de grupos",
+      "kind": "group_stage",
+      "entrants": {
+        "kind": "all_teams"
+      },
+      "format": {
+        "kind": "groups",
+        "groups": 8,
+        "teams_per_group": 4,
+        "legs": "single",
+        "qualifiers_per_group": 1,
+        "best_thirds": 0
+      },
+      "qualification": [
+        {
+          "to": "eliminatorias",
+          "source": {
+            "kind": "group_winners",
+            "phase": "grupos"
+          }
+        }
+      ]
+    },
+    {
+      "id": "eliminatorias",
+      "name": "Eliminatorias",
+      "kind": "knockout",
+      "entrants": {
+        "kind": "group_winners",
+        "phase": "grupos"
+      },
+      "format": {
+        "kind": "knockout",
+        "legs": "single",
+        "aggregate": "none",
+        "away_goals": false,
+        "extra_time": false,
+        "penalties": true,
+        "seeding": "standard"
+      },
+      "qualification": []
+    }
+  ]
+}

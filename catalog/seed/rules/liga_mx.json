@@ -1,0 +1,60 @@
+{
+  "id": "01KDVDNA00VYJJQVSXD0000002",
+  "name": "Liga MX",
+  "version": 1,
+  "phases": [
+    {
+      "id": "regular",
+      "name": "Temporada regular",
+      "kind": "league",
+      "entrants": {
+        "kind": "all_teams"
+      },
+      "format": {
+        "kind": "league",
+        "legs": "single",
+        "points": {
+          "win": 3,
+          "draw": 1,
+          "loss": 0
+        },
+        "tiebreakers": [
+          "goal_difference",
+          "goals_for",
+          "head_to_head",
+          "fair_play"
+        ]
+      },
+      "qualification": [
+        {
+          "to": "liguilla",
+          "source": {
+            "kind": "best_ranked",
+            "phase": "regular",
+            "count": 10
+          }
+        }
+      ]
+    },
+    {
+      "id": "liguilla",
+      "name": "Liguilla",
+      "kind": "knockout",
+      "entrants": {
+        "kind": "best_ranked",
+        "phase": "regular",
+        "count": 10
+      },
+      "format": {
+        "kind": "knockout",
+        "legs": "double",
+        "aggregate": "total",
+        "away_goals": false,
+        "extra_time": true,
+        "penalties": true,
+        "seeding": "standard"
+      },
+      "qualification": []
+    }
+  ]
+}

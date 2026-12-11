@@ -1,0 +1,25 @@
+{
+  "name": "opengaffer-demo-mexico",
+  "schema_version": 1,
+  "created_at": "2026-01-01T00:00:00Z",
+  "seed": 42,
+  "generator": "gaffer-catalog build-demo-pack",
+  "notes": "Fictional Mexican demo: Liga MX, Copa MX and Sub-21/Sub-19 mirror squads. All club and player names are invented.",
+  "sources": [
+    {
+      "name": "OpenGaffer demo generator",
+      "url": "local://gaffer-catalog",
+      "license": "CC0-1.0 (fictional data, own work)"
+    }
+  ],
+  "checksum": "sha256:07ee807af0a33b82400e976190b16f666c3d1f36a02ac948750fb09145f6e9ab",
+  "counts": {
+    "nations": 1,
+    "competitions": 2,
+    "clubs": 32,
+    "teams": 68,
+    "people": 1288,
+    "contracts": 1288,
+    "ratings": 1288
+  }
+}

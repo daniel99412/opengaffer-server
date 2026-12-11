@@ -50,6 +50,7 @@ cargo run -p gaffer-server -- --transport=stdio
 | `gaffer-state` | world, commands, events, journal, orchestration | network, DB driver |
 | `gaffer-db` | PostgreSQL (sqlx): pool, transactions, migrations | business rules |
 | `gaffer-catalog` | ingestion, normalization, ratings, data packs | network at runtime |
+| `gaffer-demo` | headless season harness: transfers, league, Liguilla | production server |
 | `gaffer-server` | transport, sessions, actors, auth | simulation formulas |
 
 ## Requirements
@@ -81,6 +82,10 @@ cargo run -p gaffer-server
 
 # Start the JSONL transport
 cargo run -p gaffer-server -- --transport=stdio
+
+# Play a full demo season with transfers and a Liguilla
+cargo run -p gaffer-demo
+cargo run -p gaffer-demo -- --seed 7
 
 # Tests
 cargo test --workspace
@@ -124,6 +129,7 @@ opengaffer-server/
 │   ├── gaffer-state/           # world + command orchestration
 │   ├── gaffer-db/              # PostgreSQL (sqlx): pool, migrations
 │   ├── gaffer-catalog/         # ingestion + ratings + data packs
+│   ├── gaffer-demo/            # headless season harness
 │   └── gaffer-server/          # server binary
 ├── catalog/                    # data packs and manifests
 └── docs/                       # design documentation

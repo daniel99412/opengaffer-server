@@ -1,0 +1,137 @@
+[
+  {
+    "id": "01KDVDNA00VYJJQVSXD0000002",
+    "nation_id": "01KDVDNA00E8347DR7AW000001",
+    "name": "Liga MX",
+    "short_name": "LIGA MX",
+    "slug": "liga_mx",
+    "tier": 1,
+    "kind": "league",
+    "gender": "male",
+    "age_group": "senior",
+    "calendar_mode": "independent",
+    "definition": {
+      "id": "01KDVDNA00VYJJQVSXD0000002",
+      "name": "Liga MX",
+      "version": 1,
+      "phases": [
+        {
+          "id": "regular",
+          "name": "Temporada regular",
+          "kind": "league",
+          "entrants": {
+            "kind": "all_teams"
+          },
+          "format": {
+            "kind": "league",
+            "legs": "single",
+            "points": {
+              "win": 3,
+              "draw": 1,
+              "loss": 0
+            },
+            "tiebreakers": [
+              "goal_difference",
+              "goals_for",
+              "head_to_head",
+              "fair_play"
+            ]
+          },
+          "qualification": [
+            {
+              "to": "liguilla",
+              "source": {
+                "kind": "best_ranked",
+                "phase": "regular",
+                "count": 10
+              }
+            }
+          ]
+        },
+        {
+          "id": "liguilla",
+          "name": "Liguilla",
+          "kind": "knockout",
+          "entrants": {
+            "kind": "best_ranked",
+            "phase": "regular",
+            "count": 10
+          },
+          "format": {
+            "kind": "knockout",
+            "legs": "double",
+            "aggregate": "total",
+            "away_goals": false,
+            "extra_time": true,
+            "penalties": true,
+            "seeding": "standard"
+          },
+          "qualification": []
+        }
+      ]
+    }
+  },
+  {
+    "id": "01KDVDNA00YA1T7PNRT0000003",
+    "nation_id": "01KDVDNA00E8347DR7AW000001",
+    "name": "Copa MX",
+    "short_name": "COPA MX",
+    "slug": "copa_mx",
+    "tier": 1,
+    "kind": "cup",
+    "gender": "male",
+    "age_group": "senior",
+    "calendar_mode": "independent",
+    "definition": {
+      "id": "01KDVDNA00YA1T7PNRT0000003",
+      "name": "Copa MX",
+      "version": 1,
+      "phases": [
+        {
+          "id": "grupos",
+          "name": "Fase de grupos",
+          "kind": "group_stage",
+          "entrants": {
+            "kind": "all_teams"
+          },
+          "format": {
+            "kind": "groups",
+            "groups": 8,
+            "teams_per_group": 4,
+            "legs": "single",
+            "qualifiers_per_group": 1,
+            "best_thirds": 0
+          },
+          "qualification": [
+            {
+              "to": "eliminatorias",
+              "source": {
+                "kind": "group_winners",
+                "phase": "grupos"
+              }
+            }
+          ]
+        },
+        {
+          "id": "eliminatorias",
+          "name": "Eliminatorias",
+          "kind": "knockout",
+          "entrants": {
+            "kind": "group_winners",
+            "phase": "grupos"
+          },
+          "format": {
+            "kind": "knockout",
+            "legs": "single",
+            "aggregate": "none",
+            "away_goals": false,
+            "extra_time": false,
+            "penalties": true,
+            "seeding": "standard"
+          },
+          "qualification": []
+        }
+      ]
+    }
+  }
+]
