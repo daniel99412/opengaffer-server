@@ -486,6 +486,42 @@ async fn advance_missing_or_bad_arguments_are_invalid_args(pool: PgPool) {
     assert_eq!(code, "invalid_args");
 }
 
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn advance_appends_a_round_played_event_readable_through_world_events(pool: PgPool) {
+    seed(&pool, 2).await;
+    let token = login(&pool, "Memo", "caballo-verde-1").await;
+    acquire_host(&pool, &token).await;
+
+    let played = result(
+        request(
+            &pool,
+            "world.advance",
+            json!({ "world_id": WORLD, "season_id": SEASON, "token": token }),
+        )
+        .await,
+    );
+    assert_eq!(played["rounds"], json!([1]));
+
+    let body = result(request(&pool, "world.events", json!({ "world_id": WORLD })).await);
+    let events = body["events"].as_array().expect("events array");
+    assert_eq!(body["latest_seq"], json!(events.len()));
+
+    let round_played = events
+        .iter()
+        .find(|event| event["name"] == "round.played")
+        .expect("world.advance must append round.played");
+    assert_eq!(round_played["data"]["round"], 1);
+    assert_eq!(
+        round_played["data"]["results"]
+            .as_array()
+            .expect("results array")
+            .len(),
+        4
+    );
+    assert!(round_played["event_id"].is_string());
+    assert!(round_played["created_at"].is_string());
+}
+
 #[tokio::test]
 async fn advance_without_database_returns_database_unavailable() {
     let line = json!({

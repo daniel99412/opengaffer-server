@@ -96,6 +96,19 @@ async fn contracts_renew(db: &Database, args: &Value) -> Result<Value, RequestEr
         )
         .await?;
 
+    crate::events::emit(
+        db,
+        world_id,
+        "contract.renewed",
+        json!({
+            "club_id": club_id,
+            "player_id": player_id,
+            "wage_cents": wage_cents,
+            "years": years,
+        }),
+    )
+    .await;
+
     Ok(json!({
         "world_id": world_id,
         "club_id": club_id,
@@ -152,6 +165,14 @@ async fn contracts_release(db: &Database, args: &Value) -> Result<Value, Request
         }],
     )
     .await?;
+
+    crate::events::emit(
+        db,
+        world_id,
+        "contract.released",
+        json!({ "club_id": club_id, "player_id": player_id }),
+    )
+    .await;
 
     Ok(json!({
         "released": true,

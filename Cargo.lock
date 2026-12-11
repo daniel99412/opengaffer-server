@@ -400,6 +400,7 @@ dependencies = [
  "chrono",
  "dotenvy",
  "serde_json",
+ "sha2",
  "sqlx",
  "thiserror",
  "tokio",

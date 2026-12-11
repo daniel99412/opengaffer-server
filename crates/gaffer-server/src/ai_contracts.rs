@@ -237,6 +237,22 @@ async fn world_ai_contracts(db: &Database, args: &Value) -> Result<Value, Reques
 
     db.apply_contract_changes(world_id, &changes).await?;
 
+    let renewals_len = renewals.len();
+    let releases_len = releases.len();
+    let clubs_changed = changed.len();
+
+    crate::events::emit(
+        db,
+        world_id,
+        "ai.contracts_ran",
+        json!({
+            "renewals": renewals_len,
+            "releases": releases_len,
+            "clubs_changed": clubs_changed,
+        }),
+    )
+    .await;
+
     Ok(json!({
         "renewals": renewals,
         "releases": releases,

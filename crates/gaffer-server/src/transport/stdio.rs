@@ -1,9 +1,11 @@
 //! Newline-delimited JSON over stdin/stdout.
 
 use std::io::{self, BufRead, Write};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 
-use gaffer_core::protocol::{Envelope, ErrorBody, Message, ProtocolError, ResponseBody};
-use gaffer_db::Database;
+use gaffer_core::protocol::{Envelope, ErrorBody, EventBody, Message, ProtocolError, ResponseBody};
+use gaffer_db::{Database, EVENT_CHANNEL};
 use serde_json::Value;
 use ulid::Ulid;
 
@@ -15,6 +17,11 @@ use crate::service;
 /// embedded migrations before serving requests. When the connection or the
 /// migrations fail it logs the reason to stderr and keeps serving
 /// `system.ping` / `system.echo` without a database.
+///
+/// One writer thread owns stdout. The request loop and a PostgreSQL listener on
+/// [`EVENT_CHANNEL`] both send [`Envelope`]s to it, so response and event lines
+/// are serialized and never interleave. The listener is best effort: if it
+/// cannot start, requests keep being served normally.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Runtime::new()?;
     let database = match runtime.block_on(async {
@@ -32,9 +39,16 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    let stdin = io::stdin();
-    let mut stdout = io::stdout().lock();
+    let (sender, receiver) = mpsc::channel::<Envelope>();
+    let writer = thread::Builder::new()
+        .name("gaffer-stdout".to_owned())
+        .spawn(move || write_loop(receiver))?;
 
+    if let Some(database) = database.as_ref() {
+        spawn_listener(&runtime, database, sender.clone());
+    }
+
+    let stdin = io::stdin();
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
@@ -42,12 +56,103 @@ pub fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
 
         let response = runtime.block_on(handle_line_async(&line, database.as_ref()));
-        serde_json::to_writer(&mut stdout, &response)?;
-        stdout.write_all(b"\n")?;
-        stdout.flush()?;
+        if sender.send(response).is_err() {
+            break;
+        }
     }
 
+    // Closing the input drops every sender in this thread; dropping the runtime
+    // aborts the listener task and drops its sender clone. The writer then ends
+    // after flushing the last line.
+    drop(sender);
+    drop(runtime);
+    let _ = writer.join();
+
     Ok(())
+}
+
+fn write_loop(receiver: Receiver<Envelope>) {
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+
+    for envelope in receiver {
+        if serde_json::to_writer(&mut out, &envelope).is_err() {
+            continue;
+        }
+        if out.write_all(b"\n").is_err() {
+            break;
+        }
+        let _ = out.flush();
+    }
+}
+
+fn spawn_listener(
+    runtime: &tokio::runtime::Runtime,
+    database: &Database,
+    sender: Sender<Envelope>,
+) {
+    let pool = database.pool().clone();
+
+    runtime.spawn(async move {
+        let mut listener = match sqlx::postgres::PgListener::connect_with(&pool).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                eprintln!("gaffer-server: event listener unavailable: {error}");
+                return;
+            }
+        };
+
+        if let Err(error) = listener.listen(EVENT_CHANNEL).await {
+            eprintln!("gaffer-server: cannot listen on {EVENT_CHANNEL}: {error}");
+            return;
+        }
+
+        loop {
+            match listener.recv().await {
+                Ok(notification) => {
+                    if let Some(envelope) = event_envelope(notification.payload())
+                        && sender.send(envelope).is_err()
+                    {
+                        break;
+                    }
+                }
+                Err(error) => {
+                    eprintln!("gaffer-server: event listener stopped: {error}");
+                    break;
+                }
+            }
+        }
+    });
+}
+
+/// Turns a `pg_notify` payload into an `event` envelope.
+///
+/// Malformed payloads are dropped: a notification is never allowed to break the
+/// request loop.
+fn event_envelope(payload: &str) -> Option<Envelope> {
+    let value: Value = serde_json::from_str(payload).ok()?;
+    let name = value.get("name")?.as_str()?.to_owned();
+    let seq = value.get("seq")?.as_u64()?;
+    let world_id = Ulid::from_string(value.get("world_id")?.as_str()?).ok()?;
+    let data = value
+        .get("data")
+        .cloned()
+        .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
+    let id = value
+        .get("event_id")
+        .and_then(Value::as_str)
+        .and_then(|raw| Ulid::from_string(raw).ok())
+        .unwrap_or_default();
+
+    Some(Envelope::event(
+        id,
+        EventBody {
+            name,
+            seq,
+            world_id,
+            data,
+        },
+    ))
 }
 
 /// Parses one JSON line without a database and returns the response envelope.
@@ -284,5 +389,32 @@ mod tests {
 
         assert!(!body.ok);
         assert_eq!(body.error.unwrap().code, "database_unavailable");
+    }
+
+    #[test]
+    fn a_notification_payload_becomes_an_event_envelope() {
+        let payload = json!({
+            "world_id": ID,
+            "seq": 3,
+            "event_id": "01JB7Y6Q3M8ZC4R5T9V2K1X0AJ",
+            "name": "round.played",
+            "data": { "round": 1 },
+            "created_at": "2026-12-11T00:00:00Z"
+        })
+        .to_string();
+
+        let envelope = event_envelope(&payload).expect("payload must parse");
+        envelope.validate().expect("event must be valid");
+
+        let encoded = serde_json::to_value(&envelope).unwrap();
+        assert_eq!(encoded["type"], "event");
+        assert_eq!(encoded["id"], "01JB7Y6Q3M8ZC4R5T9V2K1X0AJ");
+        assert_eq!(encoded["body"]["name"], "round.played");
+        assert_eq!(encoded["body"]["seq"], 3);
+        assert_eq!(encoded["body"]["world_id"], ID);
+        assert_eq!(encoded["body"]["data"]["round"], 1);
+
+        assert!(event_envelope("not json").is_none());
+        assert!(event_envelope(&json!({ "seq": 1 }).to_string()).is_none());
     }
 }

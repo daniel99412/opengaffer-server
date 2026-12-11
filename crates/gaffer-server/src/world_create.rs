@@ -120,18 +120,35 @@ async fn world_create(db: &Database, args: &Value) -> Result<Value, RequestError
     .await;
 
     match outcome {
-        Ok(created) => Ok(json!({
-            "world_id": world_id,
-            "season_id": created.season_id,
-            "name": name,
-            "clubs": created.clubs,
-            "players": created.players,
-            "free_agents": created.free_agents,
-            "fixtures": created.fixtures,
-            "seats": created.seats,
-            "host_epoch": created.host_epoch,
-            "objectives": created.objectives,
-        })),
+        Ok(created) => {
+            crate::events::emit(
+                db,
+                &world_id,
+                "world.created",
+                json!({
+                    "name": name,
+                    "seed": seed,
+                    "season_id": &created.season_id,
+                    "clubs": created.clubs,
+                    "players": created.players,
+                    "fixtures": created.fixtures,
+                }),
+            )
+            .await;
+
+            Ok(json!({
+                "world_id": world_id,
+                "season_id": created.season_id,
+                "name": name,
+                "clubs": created.clubs,
+                "players": created.players,
+                "free_agents": created.free_agents,
+                "fixtures": created.fixtures,
+                "seats": created.seats,
+                "host_epoch": created.host_epoch,
+                "objectives": created.objectives,
+            }))
+        }
         Err(error) => {
             // All world tables cascade from control.worlds.
             let _ = sqlx::query("DELETE FROM control.worlds WHERE id = $1")

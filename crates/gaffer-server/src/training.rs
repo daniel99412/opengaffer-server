@@ -208,6 +208,22 @@ async fn world_train(db: &Database, args: &Value) -> Result<Value, RequestError>
     });
     decliners.truncate(10);
 
+    crate::events::emit(
+        db,
+        world_id,
+        "training.applied",
+        json!({
+            "season_id": season_id,
+            "week": week,
+            "players": players_count,
+            "improved": improved,
+            "declined": declined,
+            "unchanged": unchanged,
+            "clubs_changed": i32::try_from(clubs.len()).unwrap_or(i32::MAX),
+        }),
+    )
+    .await;
+
     Ok(json!({
         "world_id": world_id,
         "season_id": season_id,
