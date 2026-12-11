@@ -62,6 +62,42 @@ pub enum DbError {
     Migrate(#[from] sqlx::migrate::MigrateError),
 }
 
+/// Returns the migrations embedded from `crates/gaffer-db/migrations`.
+///
+/// The server calls this at startup so a fresh database is ready before it
+/// serves requests. Tests use it to assert which migrations ship with the
+/// crate.
+pub fn embedded_migrator() -> sqlx::migrate::Migrator {
+    sqlx::migrate!("./migrations")
+}
+
+/// Applies every embedded migration to `pool` and returns how many were applied.
+///
+/// Running it against an already-migrated database applies nothing and returns
+/// `0`; running it against an empty database applies the whole set. The count
+/// only covers rows in `_sqlx_migrations`, so it matches what the server logs
+/// at startup.
+pub async fn run_embedded_migrations(pool: &PgPool) -> Result<u64, DbError> {
+    let migrator = embedded_migrator();
+    let before = applied_migration_count(pool).await;
+
+    migrator.run(pool).await?;
+
+    let after = applied_migration_count(pool).await;
+    Ok(after.saturating_sub(before))
+}
+
+/// Counts successful rows in `_sqlx_migrations`, or `0` when the table does not
+/// exist yet (an empty database).
+async fn applied_migration_count(pool: &PgPool) -> u64 {
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM _sqlx_migrations WHERE success")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+
+    u64::try_from(count).unwrap_or(0)
+}
+
 /// Thin wrapper around a PostgreSQL connection pool.
 #[derive(Clone)]
 pub struct Database {
@@ -92,8 +128,13 @@ impl Database {
 
     /// Applies every embedded migration.
     pub async fn migrate(&self) -> Result<(), DbError> {
-        sqlx::migrate!("./migrations").run(&self.pool).await?;
+        run_embedded_migrations(&self.pool).await?;
         Ok(())
+    }
+
+    /// Applies every embedded migration and returns how many were applied.
+    pub async fn migrate_and_count(&self) -> Result<u64, DbError> {
+        run_embedded_migrations(&self.pool).await
     }
 
     /// Checks that the connection is alive.

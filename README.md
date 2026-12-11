@@ -61,14 +61,17 @@ cargo run -p gaffer-server -- --transport=stdio
 
 ## Database
 
-PostgreSQL is the only storage. Copy `.env.example` to `.env`, set
-`DATABASE_URL`, and let `gaffer-db` apply the migrations:
+PostgreSQL is the only storage. Copy `.env.example` to `.env` and set
+`DATABASE_URL`. `gaffer-server` applies the embedded migrations at startup and
+logs how many were applied; you can also apply them explicitly with `db-check`:
 
 ```bash
 cp .env.example .env
 # edit DATABASE_URL
 cargo run -p gaffer-db --bin db-check
 # database: ok
+cargo run -p gaffer-server -- --transport=stdio
+# gaffer-server: database ready, applied 8 new migration(s)
 ```
 
 ## Running

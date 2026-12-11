@@ -11,13 +11,21 @@ use crate::service;
 
 /// Runs the stdio transport until stdin closes.
 ///
-/// The server tries to connect to `DATABASE_URL` once at startup. When that
-/// fails it logs the reason to stderr and keeps serving `system.ping` /
-/// `system.echo` without a database.
+/// The server connects to `DATABASE_URL` once at startup and applies the
+/// embedded migrations before serving requests. When the connection or the
+/// migrations fail it logs the reason to stderr and keeps serving
+/// `system.ping` / `system.echo` without a database.
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Runtime::new()?;
-    let database = match runtime.block_on(Database::connect_from_env()) {
-        Ok(database) => Some(database),
+    let database = match runtime.block_on(async {
+        let database = Database::connect_from_env().await?;
+        let applied = database.migrate_and_count().await?;
+        Ok::<_, gaffer_db::DbError>((database, applied))
+    }) {
+        Ok((database, applied)) => {
+            eprintln!("gaffer-server: database ready, applied {applied} new migration(s)");
+            Some(database)
+        }
         Err(error) => {
             eprintln!("gaffer-server: running without database: {error}");
             None

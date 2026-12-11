@@ -1,7 +1,7 @@
 //! `world.create`, exercised against a real PostgreSQL database.
 
 use gaffer_core::protocol::{Message, ResponseBody};
-use gaffer_db::{Database, NewPlayer};
+use gaffer_db::Database;
 use gaffer_server::transport::stdio::handle_line_async;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -9,6 +9,7 @@ use sqlx::PgPool;
 const ID: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AB";
 const EXPECTED_CLUBS: i64 = 18;
 const EXPECTED_PLAYERS: i64 = 360;
+const EXPECTED_FREE_AGENTS: i64 = 24;
 const EXPECTED_FIXTURES: i64 = 153;
 const EXPECTED_ROUNDS: i64 = 17;
 
@@ -80,6 +81,7 @@ async fn world_create_builds_a_playable_world(pool: PgPool) {
     assert_eq!(created["name"], json!("Liga MX de prueba"));
     assert_eq!(created["clubs"], json!(EXPECTED_CLUBS));
     assert_eq!(created["players"], json!(EXPECTED_PLAYERS));
+    assert_eq!(created["free_agents"], json!(EXPECTED_FREE_AGENTS));
     assert_eq!(created["fixtures"], json!(EXPECTED_FIXTURES));
     assert_eq!(created["seats"], json!(EXPECTED_CLUBS));
     assert!(created["host_epoch"].as_i64().unwrap_or(0) >= 1);
@@ -105,7 +107,7 @@ async fn world_create_builds_a_playable_world(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(players, EXPECTED_PLAYERS);
+    assert_eq!(players, EXPECTED_PLAYERS + EXPECTED_FREE_AGENTS);
 
     let contracts: i64 =
         sqlx::query_scalar("SELECT count(*) FROM world.contracts WHERE world_id = $1 AND active")
@@ -114,6 +116,46 @@ async fn world_create_builds_a_playable_world(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(contracts, EXPECTED_PLAYERS);
+
+    // The free agents exist in world.players but have no active contract.
+    let free_agents: i64 = sqlx::query_scalar(
+        "SELECT count(*)
+         FROM world.players player
+         WHERE player.world_id = $1
+           AND NOT EXISTS (
+               SELECT 1 FROM world.contracts contract
+               WHERE contract.world_id = player.world_id
+                 AND contract.player_id = player.id
+                 AND contract.active
+           )",
+    )
+    .bind(&world_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(free_agents, EXPECTED_FREE_AGENTS);
+
+    // And players.search exposes them behind the free_agents flag.
+    let search = result(
+        request(
+            &pool,
+            "players.search",
+            json!({ "world_id": &world_id, "free_agents": true, "limit": 50 }),
+        )
+        .await,
+    );
+    assert_eq!(search["total"], json!(EXPECTED_FREE_AGENTS));
+    assert_eq!(
+        search["players"].as_array().expect("players array").len() as i64,
+        EXPECTED_FREE_AGENTS
+    );
+    assert!(
+        search["players"]
+            .as_array()
+            .expect("players array")
+            .iter()
+            .all(|player| player["free_agent"] == true && player["club_id"].is_null())
+    );
 
     let positions: Vec<String> = sqlx::query_scalar(
         "SELECT DISTINCT \"position\" FROM world.players WHERE world_id = $1 ORDER BY 1",
@@ -263,6 +305,7 @@ async fn a_second_create_is_an_independent_world(pool: PgPool) {
     assert_ne!(first["season_id"], second["season_id"]);
     assert_eq!(first["clubs"], second["clubs"]);
     assert_eq!(first["players"], second["players"]);
+    assert_eq!(first["free_agents"], second["free_agents"]);
     assert_eq!(first["fixtures"], second["fixtures"]);
 
     let worlds: i64 = sqlx::query_scalar("SELECT count(*) FROM control.worlds")
@@ -425,21 +468,25 @@ async fn human_club_can_sign_a_free_agent_on_a_fresh_world(pool: PgPool) {
             .await
             .unwrap();
 
-    let db = Database::from_pool(pool.clone());
-    let player_id = ulid::Ulid::new().to_string();
-    db.insert_player(
-        &world_id,
-        &NewPlayer {
-            id: player_id.clone(),
-            name: "Agente Libre".to_owned(),
-            birth_date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
-            position: "forward".to_owned(),
-            ability: 60,
-            potential: 70,
-        },
+    // Pick a seeded free agent: the lowest ability keeps the wage check easy
+    // while still exercising a real catalog free agent.
+    let player_id: String = sqlx::query_scalar(
+        "SELECT player.id
+         FROM world.players player
+         WHERE player.world_id = $1
+           AND NOT EXISTS (
+               SELECT 1 FROM world.contracts contract
+               WHERE contract.world_id = player.world_id
+                 AND contract.player_id = player.id
+                 AND contract.active
+           )
+         ORDER BY player.ability ASC, player.id
+         LIMIT 1",
     )
+    .bind(&world_id)
+    .fetch_one(&pool)
     .await
-    .unwrap();
+    .expect("a fresh world has seeded free agents");
 
     let body = result(
         request(

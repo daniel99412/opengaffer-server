@@ -71,7 +71,7 @@ opengaffer/
 └── tools/
 ```
 
-Las migraciones ya no viven en `catalog/migrations/`: son de `crates/gaffer-db/migrations`.
+Las migraciones ya no viven en `catalog/migrations/`: son de `crates/gaffer-db/migrations` y `gaffer-server` las aplica al arrancar (antes de servir requests) cuando `DATABASE_URL` conecta. `gaffer-db` también las expone para `db-check` y tests; `gaffer-db::run_embedded_migrations` devuelve cuántas se aplicaron.
 
 ## Flujo de un comando
 
