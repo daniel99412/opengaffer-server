@@ -219,9 +219,49 @@ async fn persist_writes_a_two_season_career(pool: PgPool) {
         );
     }
 
+    // Every season stores exactly one Liguilla bracket.
+    assert_eq!(summary.brackets, 2, "one bracket per persisted season");
+    let bracket_rows: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM world.season_brackets WHERE world_id = $1")
+            .bind(&summary.world_id)
+            .fetch_one(&pool)
+            .await
+            .expect("bracket count runs");
+    assert_eq!(bracket_rows, 2);
+
     // Cross-check the stored state against the deterministic career report.
     let career = run_career(config).expect("career runs in memory");
     let last = &career.seasons[1];
+
+    // Stored brackets match the simulated bracket of their season.
+    for (summary_season, report) in summary.seasons.iter().zip(&career.seasons) {
+        let bracket = database
+            .load_season_bracket(&summary.world_id, &summary_season.season_id)
+            .await
+            .expect("bracket loads")
+            .expect("bracket exists");
+
+        assert!(!bracket.digest.is_empty(), "bracket digest is set");
+        assert_eq!(
+            bracket.bracket_json["champion"].as_str(),
+            report.champion.as_deref(),
+            "champion for season {} should match the career",
+            report.season
+        );
+
+        let rounds = bracket.bracket_json["rounds"]
+            .as_array()
+            .expect("bracket rounds array");
+        assert_eq!(rounds.len(), 3, "quarter-finals, semi-finals and final");
+        assert_eq!(
+            rounds
+                .iter()
+                .map(|round| round["ties"].as_array().unwrap().len())
+                .sum::<usize>(),
+            7,
+            "seven ties per eight-club Liguilla"
+        );
+    }
 
     // Club budgets match the last offseason's finances.
     for finance in &last.finances {
