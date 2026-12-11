@@ -388,8 +388,14 @@ dependencies = [
 name = "gaffer-demo"
 version = "0.1.0"
 dependencies = [
+ "chrono",
+ "gaffer-db",
  "gaffer-rules",
  "gaffer-sim",
+ "serde_json",
+ "sqlx",
+ "tokio",
+ "ulid",
 ]
 
 [[package]]

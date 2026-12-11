@@ -7,6 +7,7 @@
 
 use gaffer_sim::Position;
 
+use crate::artifact::TransferMove;
 use crate::model::TransferRecord;
 use crate::rng::{Rng, mix_seed};
 use crate::world::World;
@@ -16,25 +17,35 @@ const PASSES: usize = 3;
 /// Hard cap on squad size during the window.
 const MAX_SQUAD: usize = 24;
 
-/// Runs the whole transfer window and returns the moves in execution order.
-pub(crate) fn run_transfer_window(world: &mut World, seed: u64) -> Vec<TransferRecord> {
+/// Runs the whole transfer window and returns the moves in execution order,
+/// both as display records and as structured persistence artifacts.
+pub(crate) fn run_transfer_window(
+    world: &mut World,
+    seed: u64,
+) -> (Vec<TransferRecord>, Vec<TransferMove>) {
     let mut rng = Rng::from_seed(mix_seed(seed, 0x7A11_0001));
     let mut records = Vec::new();
+    let mut moves = Vec::new();
 
     for _ in 0..PASSES {
         let mut order: Vec<usize> = (0..world.clubs.len()).collect();
         rng.shuffle(&mut order);
         for &buyer in &order {
-            if let Some(record) = attempt_signing(world, buyer, &mut rng) {
+            if let Some((record, movement)) = attempt_signing(world, buyer, &mut rng) {
                 records.push(record);
+                moves.push(movement);
             }
         }
     }
 
-    records
+    (records, moves)
 }
 
-fn attempt_signing(world: &mut World, buyer: usize, rng: &mut Rng) -> Option<TransferRecord> {
+fn attempt_signing(
+    world: &mut World,
+    buyer: usize,
+    rng: &mut Rng,
+) -> Option<(TransferRecord, TransferMove)> {
     if world.clubs[buyer].squad.len() >= MAX_SQUAD {
         return None;
     }
@@ -189,8 +200,12 @@ fn complete_transfer(
     player: usize,
     fee: i64,
     rng: &mut Rng,
-) -> TransferRecord {
+) -> (TransferRecord, TransferMove) {
+    let player_id = world.players[player].id.clone();
     let player_name = world.players[player].name.clone();
+    let from_club_id = world.players[player]
+        .club
+        .map(|seller| world.clubs[seller].id.clone());
     let from = match world.players[player].club {
         Some(seller) => {
             world.clubs[seller].squad.retain(|&member| member != player);
@@ -207,10 +222,19 @@ fn complete_transfer(
     world.players[player].contract_years = 1 + rng.below(4) as u8;
     world.transferred[player] = true;
 
-    TransferRecord {
+    let record = TransferRecord {
         player: player_name,
         from,
         to,
         fee,
-    }
+    };
+    let movement = TransferMove {
+        player_id,
+        from_club_id,
+        to_club_id: world.clubs[buyer].id.clone(),
+        fee,
+        wage: world.players[player].wage,
+    };
+
+    (record, movement)
 }
