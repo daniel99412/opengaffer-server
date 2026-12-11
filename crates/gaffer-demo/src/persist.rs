@@ -26,6 +26,7 @@ use gaffer_db::{
     Database, NewClub, NewContract, NewFixture, NewMatchResult, NewPlayer, NewPlayerAvailability,
     NewSeason, NewSeasonBracket, NewStanding, NewTransfer,
 };
+use gaffer_rules::{Legs, TeamId, round_robin};
 use gaffer_sim::Position;
 
 use crate::artifact::{
@@ -346,6 +347,125 @@ impl PersistSummary {
         );
         out
     }
+}
+
+/// Counts of everything written for a freshly created, unplayed world.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreateWorldSummary {
+    /// World the schedule was written into.
+    pub world_id: String,
+    /// Season row that groups the unplayed fixtures.
+    pub season_id: String,
+    /// Clubs inserted.
+    pub clubs: usize,
+    /// Players inserted (squads plus free agents).
+    pub players: usize,
+    /// Active contract rows inserted.
+    pub contracts: usize,
+    /// Unplayed fixtures scheduled.
+    pub fixtures: usize,
+    /// AI seats created for the world's clubs.
+    pub seats: usize,
+}
+
+impl CreateWorldSummary {
+    /// Renders the summary and the queries that verify it.
+    #[must_use]
+    pub fn render(&self) -> String {
+        let mut out = String::new();
+        let _ = writeln!(out, "created unplayed world {}", self.world_id);
+        let _ = writeln!(
+            out,
+            "  season          {} (Apertura {SEASON_START_YEAR})",
+            self.season_id
+        );
+        let _ = writeln!(out, "  clubs           {}", self.clubs);
+        let _ = writeln!(out, "  players         {}", self.players);
+        let _ = writeln!(out, "  contracts       {}", self.contracts);
+        let _ = writeln!(out, "  fixtures        {}", self.fixtures);
+        let _ = writeln!(out, "  seats           {}", self.seats);
+        let _ = writeln!(out, "verify with:");
+        let _ = writeln!(
+            out,
+            "  docker exec infra-postgres-1 psql -U admin -d opengaffer -c \"SELECT count(*) FROM world.fixtures WHERE world_id = '{}'\"",
+            self.world_id
+        );
+        let _ = writeln!(
+            out,
+            "  docker exec infra-postgres-1 psql -U admin -d opengaffer -c \"SELECT count(*) FROM world.match_results WHERE world_id = '{}'\"",
+            self.world_id
+        );
+        out
+    }
+}
+
+/// Creates a fresh, unplayed world that can be advanced from the TUI.
+///
+/// Clubs, players and their starting contracts are generated from the seed and
+/// written once. One `Apertura` season is scheduled with a single round-robin
+/// of fixtures and every club gets an AI seat. No transfer window runs and no
+/// match is simulated, so every fixture starts unplayed and the standings are
+/// empty.
+///
+/// # Errors
+///
+/// Returns [`DemoError`] when the club count is unsupported, the supplied world
+/// id is invalid, the world already holds clubs, or a database write fails.
+pub async fn create_world(
+    db: &Database,
+    config: DemoConfig,
+    world_id: Option<String>,
+) -> Result<CreateWorldSummary, DemoError> {
+    crate::validate_clubs(config)?;
+
+    let world_id = match world_id {
+        Some(id) => {
+            validate_world_id(&id)?;
+            id
+        }
+        None => ulid::Ulid::new().to_string(),
+    };
+
+    // Idempotent: makes `--create-world` work against a fresh database too.
+    db.migrate().await?;
+
+    db.create_world_if_missing(
+        &world_id,
+        &format!("OpenGaffer demo (seed {})", config.seed),
+    )
+    .await?;
+
+    let existing = db.list_clubs(&world_id).await?.len();
+    if existing > 0 {
+        return Err(DemoError::Persistence(format!(
+            "world {world_id} already has {existing} clubs; pass a new --world-id"
+        )));
+    }
+
+    let world = crate::world::World::generate(config.seed, config.clubs);
+    let snapshot = world.persist_snapshot();
+
+    let mut persister = Persister::new(db, &world_id, config.seed);
+    persister.insert_clubs(&snapshot.clubs).await?;
+    let seats = persister.ensure_seats().await?;
+    persister.insert_players(&snapshot.players).await?;
+    persister
+        .insert_initial_contracts(&snapshot.players, SEASON_START_YEAR)
+        .await?;
+
+    let (season_id, fixtures) = persister
+        .insert_unplayed_season(&snapshot.clubs, config.seed)
+        .await?;
+
+    Ok(CreateWorldSummary {
+        world_id: persister.world_id.clone(),
+        season_id,
+        clubs: persister.club_ids.len(),
+        players: persister.inserted_players.len(),
+        contracts: persister.inserted_contracts.len(),
+        fixtures,
+        seats,
+    })
 }
 
 /// Plays the career and persists every season into PostgreSQL.
@@ -745,6 +865,79 @@ impl<'a> Persister<'a> {
         Ok(counts)
     }
 
+    /// Writes a season with an unplayed round-robin schedule.
+    ///
+    /// No results or standings are written: the season stays `scheduled` so a
+    /// host can advance it matchday by matchday. Fixture dates follow the same
+    /// weekly cadence as a played season.
+    async fn insert_unplayed_season(
+        &mut self,
+        clubs: &[ClubSnapshot],
+        seed: u64,
+    ) -> Result<(String, usize), DemoError> {
+        let year = SEASON_START_YEAR;
+        let start = season_start(year);
+        let season_id = self.ids.map(EntityKind::Season, "season-1")?;
+        let competition_id = self.ids.map(EntityKind::Competition, "liga-mx")?;
+
+        self.db
+            .create_season(
+                &self.world_id,
+                &NewSeason {
+                    id: season_id.clone(),
+                    competition_id,
+                    edition_id: None,
+                    name: format!("Apertura {year}"),
+                    status: "scheduled".to_owned(),
+                    seed: i64::try_from(seed).unwrap_or(i64::MAX),
+                    starts_on: start,
+                    ends_on: season_end(year),
+                },
+            )
+            .await?;
+
+        let teams: Vec<TeamId> = clubs
+            .iter()
+            .map(|club| TeamId::new(club.id.clone()))
+            .collect();
+        let schedule = round_robin(&teams, Legs::Single)?;
+        let max_league_round = schedule
+            .iter()
+            .map(|fixture| i32::try_from(fixture.round).unwrap_or(i32::MAX))
+            .max()
+            .unwrap_or(0);
+
+        let mut fixture_count = 0usize;
+        for fixture in &schedule {
+            let round = i32::try_from(fixture.round).unwrap_or(i32::MAX);
+            let leg = i16::from(fixture.leg);
+            let home_id = self.map_club(fixture.home.as_str())?;
+            let away_id = self.map_club(fixture.away.as_str())?;
+            let fixture_id = self.ids.map(
+                EntityKind::Fixture,
+                &fixture_key_parts(0, round, leg, fixture.home.as_str(), fixture.away.as_str()),
+            )?;
+            self.db
+                .insert_fixture(
+                    &self.world_id,
+                    &NewFixture {
+                        id: fixture_id,
+                        season_id: season_id.clone(),
+                        round,
+                        leg,
+                        home_club_id: home_id,
+                        away_club_id: away_id,
+                        match_date: fixture_date(start, round, max_league_round),
+                        status: "scheduled".to_owned(),
+                    },
+                )
+                .await?;
+            fixture_count += 1;
+        }
+
+        Ok((season_id, fixture_count))
+    }
+
     /// Writes one season row, its fixtures/results, standings, transfers and
     /// availability, then marks the season finished.
     async fn write_season(
@@ -995,10 +1188,24 @@ impl<'a> Persister<'a> {
 
 /// Stable fixture key from the season, round, leg and club ids.
 fn fixture_key(season_index: usize, matched: &PlayedMatch) -> String {
-    format!(
-        "s{season_index}:{}:{}:{}:{}",
-        matched.round, matched.leg, matched.home_club, matched.away_club
+    fixture_key_parts(
+        season_index,
+        matched.round,
+        matched.leg,
+        &matched.home_club,
+        &matched.away_club,
     )
+}
+
+/// Stable fixture key from its season, round, leg and club demo ids.
+fn fixture_key_parts(
+    season_index: usize,
+    round: i32,
+    leg: i16,
+    home_club: &str,
+    away_club: &str,
+) -> String {
+    format!("s{season_index}:{round}:{leg}:{home_club}:{away_club}")
 }
 
 /// Maps a playing position to the database enum spelling.
