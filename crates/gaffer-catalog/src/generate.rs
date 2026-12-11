@@ -468,6 +468,7 @@ impl DemoBuilder {
             active: true,
             source: Source::UserSupplied,
             confidence: Confidence::High,
+            provenance: None,
         });
 
         let plan = match age_group {
@@ -537,6 +538,7 @@ impl DemoBuilder {
             foot,
             source: Source::Estimated,
             confidence,
+            provenance: None,
         });
 
         let years = match age_group {
@@ -575,6 +577,7 @@ impl DemoBuilder {
             squad_role,
             source: Source::Estimated,
             confidence,
+            provenance: None,
         });
 
         self.ratings.push(Rating {
@@ -587,6 +590,7 @@ impl DemoBuilder {
             method: Method::Estimated,
             confidence,
             computed_at: FIXED_CREATED_AT.to_owned(),
+            provenance: None,
         });
     }
 
@@ -647,6 +651,7 @@ pub fn build_demo_pack(seed: u64) -> DataPack {
         name: "México".to_owned(),
         code: "MEX".to_owned(),
         confederation: "CONCACAF".to_owned(),
+        provenance: None,
     }];
 
     let liga_id = builder.ids.next("competition");
@@ -666,6 +671,7 @@ pub fn build_demo_pack(seed: u64) -> DataPack {
             calendar_mode: CalendarMode::Independent,
             mirror_of: None,
             definition: liga_mx_definition(&liga_id),
+            provenance: None,
         },
         Competition {
             id: copa_id.clone(),
@@ -680,6 +686,7 @@ pub fn build_demo_pack(seed: u64) -> DataPack {
             calendar_mode: CalendarMode::Independent,
             mirror_of: None,
             definition: copa_mx_definition(&copa_id),
+            provenance: None,
         },
     ];
 
@@ -787,6 +794,7 @@ pub fn build_demo_pack(seed: u64) -> DataPack {
                 name: "OpenGaffer demo generator".to_owned(),
                 url: "local://gaffer-catalog".to_owned(),
                 license: "CC0-1.0 (fictional data, own work)".to_owned(),
+                retrieved_at: None,
             }],
             checksum: String::new(),
             counts,
@@ -823,6 +831,7 @@ fn make_club(
         wage_budget: u64::from(reputation).pow(2) * 80_000,
         source: Source::UserSupplied,
         confidence: Confidence::High,
+        provenance: None,
     }
 }
 

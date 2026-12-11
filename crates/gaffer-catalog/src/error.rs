@@ -32,6 +32,17 @@ pub enum CatalogError {
         reason: String,
     },
 
+    /// A source fixture is missing required data or is inconsistent.
+    #[error("invalid source `{adapter}` at `{path}`: {reason}")]
+    InvalidSource {
+        /// Adapter identifier (`openfootball`, `wikidata`).
+        adapter: &'static str,
+        /// File the adapter tried to read.
+        path: PathBuf,
+        /// Human-readable description of the problem.
+        reason: String,
+    },
+
     /// JSON serialisation or deserialisation failed.
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),

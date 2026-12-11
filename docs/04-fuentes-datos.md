@@ -38,6 +38,30 @@ ingest → normalize → resolve IDs → compute ratings → validate → publis
 5. **Validate**: distribuciones, anclas, simulación.
 6. **Publish**: data pack con versión y checksum.
 
+### Implementación actual: `gaffer-catalog`
+
+El primer tramo del pipeline ya existe en la crate `gaffer-catalog` y trabaja
+**solo con archivos locales** (nada de red en build ni en tests):
+
+```bash
+cargo run -p gaffer-catalog --bin build-real-pack -- \
+  --source catalog/sources/sample \
+  --out catalog/real
+```
+
+- `source::OpenFootballAdapter` lee `openfootball.json`: competición, clubes y
+  partidos con marcador.
+- `source::WikidataAdapter` lee `wikidata.json`: QIDs, labels y claims de
+  clubes, personas, países, posiciones y ciudades.
+- `build_real_pack(sources, seed)` resuelve clubes y jugadores por QID, deriva
+  reputación desde los partidos, estima ratings/contratos y valida conteos,
+  checksum, integridad referencial y reglas de competición.
+- `write_data_pack` publica el mismo layout que el seed, así que reemplazar el
+  demo por datos reales no cambia el juego.
+
+El formato exacto de los fixtures, las propiedades de Wikidata que se consumen
+y las licencias están en `catalog/sources/README.md`.
+
 ## Data pack
 
 ```
@@ -70,13 +94,19 @@ catalog/
 
 ## Procedencia por dato
 
-Cada fila derivada guarda:
+Cada fila derivada guarda un bloque `provenance`:
 
-- `source_id`
-- `method`: `measured | derived | estimated | user_supplied`
-- `confidence`: `high | medium | low`
-- `updated_at`
-- evidencia (métrica, temporada, minutos) cuando aplique.
+- `source_id`: `openfootball`, `wikidata`, `opengaffer-catalog` o un compuesto
+  como `openfootball+wikidata`.
+- `method`: `measured | derived | estimated | user_supplied`.
+- `confidence`: `high | medium | low`.
+- `updated_at`: fecha del snapshot que alimentó la fila, cuando se conoce.
+- `evidence`: QID, número de partidos, temporada o métrica que sostiene la fila.
+
+El bloque viaja en `nations`, `competitions`, `clubs`, `teams`, `people`,
+`contracts` y `ratings`; los campos viejos `source`/`confidence` se conservan
+para leer packs anteriores. `manifest.sources[].retrieved_at` registra la fecha
+de cada snapshot.
 
 Esto te permite:
 - Auditar de dónde salió un 17.
