@@ -128,9 +128,7 @@ fn parse_args() -> Result<Cli, String> {
                 println!("  --seed N       master seed (default 42)");
                 println!("  --clubs N      number of clubs, 8..=20 (default 18)");
                 println!("  --seasons N    number of seasons, 1..=10 (default 3)");
-                println!(
-                    "  --persist      play the career and write the first season into PostgreSQL"
-                );
+                println!("  --persist      play the career and write every season into PostgreSQL");
                 println!(
                     "  --world-id ID  reuse an existing 26-character world id (needs --persist)"
                 );

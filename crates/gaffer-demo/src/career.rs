@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use gaffer_sim::Position;
 
+use crate::artifact::{CareerCapture, SeasonCapture};
 use crate::error::DemoError;
 use crate::model::{
     BestSigning, BoardUpdate, CareerReport, ClubFinance, ClubTitles, ContractEvent, ContractKind,
@@ -19,9 +20,22 @@ use crate::world::{Player, World};
 
 /// Runs a full career and returns the structured report.
 pub(crate) fn run(config: DemoConfig) -> Result<CareerReport, DemoError> {
+    Ok(run_capturing(config)?.0)
+}
+
+/// Runs a full career and returns both the report and the persistence capture.
+///
+/// The capture is a read-only projection taken at deterministic points:
+/// before the first transfer window and after every offseason. Persisting it
+/// cannot change the simulated career.
+pub(crate) fn run_capturing(
+    config: DemoConfig,
+) -> Result<(CareerReport, CareerCapture), DemoError> {
     crate::validate_config(config)?;
 
     let mut world = World::generate(config.seed, config.clubs);
+    let initial = world.persist_snapshot();
+    let mut captures = Vec::with_capacity(config.seasons);
     let mut seasons = Vec::with_capacity(config.seasons);
     let mut total_spend = 0i64;
     let mut best_signing: Option<BestSigning> = None;
@@ -34,15 +48,34 @@ pub(crate) fn run(config: DemoConfig) -> Result<CareerReport, DemoError> {
             mix_seed(config.seed, 0x00C0_DE00 + season_index as u64)
         };
         let core = crate::play_core(&mut world, season_seed, season_index)?;
+        // Capture availability before the offseason clears injuries and cards.
+        let availability = world.availability_snapshot();
 
-        let spend = spend_by_club(&world, &core.transfer_moves);
-        let offseason = run_offseason(&mut world, config.seed, season_index, &core.table, &spend);
+        let crate::artifact::SeasonCore {
+            transfers,
+            transfer_moves,
+            table,
+            top_scorers,
+            cup,
+            champion,
+            league_matches,
+            cup_matches,
+            goals,
+            yellow_cards,
+            red_cards,
+            injuries,
+            matches,
+            tally,
+        } = core;
 
-        for (record, movement) in core.transfers.iter().zip(&core.transfer_moves) {
+        let spend = spend_by_club(&world, &transfer_moves);
+        let offseason = run_offseason(&mut world, config.seed, season_index, &table, &spend);
+
+        for (record, movement) in transfers.iter().zip(&transfer_moves) {
             let goals = world
                 .index_by_id
                 .get(&movement.player_id)
-                .map_or(0, |&index| core.tally.get(index).copied().unwrap_or(0));
+                .map_or(0, |&index| tally.get(index).copied().unwrap_or(0));
             let candidate = BestSigning {
                 player: record.player.clone(),
                 from: record.from.clone(),
@@ -56,9 +89,8 @@ pub(crate) fn run(config: DemoConfig) -> Result<CareerReport, DemoError> {
             }
         }
 
-        total_spend += core.transfers.iter().map(|record| record.fee).sum::<i64>();
+        total_spend += transfers.iter().map(|record| record.fee).sum::<i64>();
 
-        let champion = core.champion.clone();
         if let Some(club) = &champion {
             *titles.entry(club.clone()).or_default() += 1;
         }
@@ -67,17 +99,17 @@ pub(crate) fn run(config: DemoConfig) -> Result<CareerReport, DemoError> {
             season: season_index + 1,
             seed: config.seed,
             clubs: config.clubs,
-            transfers: core.transfers,
-            table: core.table,
-            top_scorers: core.top_scorers,
-            cup: core.cup,
+            transfers,
+            table,
+            top_scorers,
+            cup,
             champion,
-            league_matches: core.league_matches,
-            cup_matches: core.cup_matches,
-            goals: core.goals,
-            yellow_cards: core.yellow_cards,
-            red_cards: core.red_cards,
-            injuries: core.injuries,
+            league_matches,
+            cup_matches,
+            goals,
+            yellow_cards,
+            red_cards,
+            injuries,
             digest: String::new(),
             club_summaries: crate::club_summaries(&world),
             finances: offseason.finances,
@@ -87,6 +119,14 @@ pub(crate) fn run(config: DemoConfig) -> Result<CareerReport, DemoError> {
             development: offseason.development,
         };
         report.digest = crate::season_digest(&report);
+
+        let after = world.persist_snapshot();
+        captures.push(SeasonCapture {
+            matches,
+            transfers: transfer_moves,
+            availability,
+            after,
+        });
         seasons.push(report);
     }
 
@@ -113,7 +153,13 @@ pub(crate) fn run(config: DemoConfig) -> Result<CareerReport, DemoError> {
     };
     career.total_matches = career.match_count();
     career.digest = career_digest(&career);
-    Ok(career)
+    Ok((
+        career,
+        CareerCapture {
+            initial,
+            seasons: captures,
+        },
+    ))
 }
 
 fn is_better_signing(candidate: &BestSigning, current: Option<&BestSigning>) -> bool {

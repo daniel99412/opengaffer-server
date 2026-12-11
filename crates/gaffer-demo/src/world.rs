@@ -8,6 +8,9 @@ use std::collections::{HashMap, HashSet};
 
 use gaffer_sim::{CardKind, MatchReport, PlayerSnapshot, Position, TeamSide, TeamSnapshot};
 
+use crate::artifact::{
+    AvailabilitySnapshot, ClubSnapshot, PlayerSnapshot as PersistedPlayer, WorldSnapshot,
+};
 use crate::rng::{Rng, hash_str, mix_seed};
 
 /// Fictional club names; the demo indexes into this pool.
@@ -643,6 +646,68 @@ impl World {
             player.injured = 0;
             player.suspended = 0;
         }
+    }
+
+    /// Captures the persistent slice of every club and player.
+    ///
+    /// This is a read-only projection: it never mutates the world, so the
+    /// deterministic career output is unaffected by persistence.
+    pub(crate) fn persist_snapshot(&self) -> WorldSnapshot {
+        let clubs = self
+            .clubs
+            .iter()
+            .map(|club| ClubSnapshot {
+                id: club.id.clone(),
+                name: club.name.clone(),
+                budget: club.budget,
+                wage_budget: club.wage_budget,
+                reputation: i32::try_from(average_ability(&club.squad, &self.players)).unwrap_or(0),
+            })
+            .collect();
+
+        let players = self
+            .players
+            .iter()
+            .map(|player| PersistedPlayer {
+                id: player.id.clone(),
+                name: player.name.clone(),
+                position: player.position,
+                ability: player.ability,
+                potential: player.potential,
+                club: player.club.map(|club| self.clubs[club].id.clone()),
+                wage: player.wage,
+                contract_years: player.contract_years,
+            })
+            .collect();
+
+        WorldSnapshot { clubs, players }
+    }
+
+    /// Captures every injury and suspension active right now.
+    ///
+    /// The offseason clears these, so availability is captured at the final
+    /// whistle of each season, before recovery runs.
+    pub(crate) fn availability_snapshot(&self) -> Vec<AvailabilitySnapshot> {
+        let mut out = Vec::new();
+        for player in &self.players {
+            if player.injured > 0 {
+                out.push(AvailabilitySnapshot {
+                    player_id: player.id.clone(),
+                    kind: "injury",
+                    reason: format!("Out for {} match(es)", player.injured),
+                    matches_remaining: i16::from(player.injured),
+                });
+            }
+            if player.suspended > 0 {
+                out.push(AvailabilitySnapshot {
+                    player_id: player.id.clone(),
+                    kind: "suspension",
+                    reason: "Suspended after a red card".to_owned(),
+                    matches_remaining: i16::from(player.suspended),
+                });
+            }
+        }
+        out
     }
 }
 

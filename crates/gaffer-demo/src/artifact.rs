@@ -5,7 +5,7 @@
 //! reports, so the pipeline keeps them here before they are written to
 //! PostgreSQL.
 
-use gaffer_sim::MatchReport;
+use gaffer_sim::{MatchReport, Position};
 
 use crate::model::{CupReport, ScorerLine, SeasonReport, TableLine, TransferRecord};
 use crate::world::World;
@@ -80,4 +80,78 @@ pub(crate) struct SeasonArtifacts {
     pub(crate) matches: Vec<PlayedMatch>,
     /// Every completed transfer, in execution order.
     pub(crate) transfers: Vec<TransferMove>,
+}
+
+/// A club's persisted state at one point in the career.
+pub(crate) struct ClubSnapshot {
+    /// Demo club id, e.g. `club-01`.
+    pub(crate) id: String,
+    /// Club display name.
+    pub(crate) name: String,
+    /// Transfer budget in thousands.
+    pub(crate) budget: i64,
+    /// Wage budget in thousands.
+    pub(crate) wage_budget: i64,
+    /// Sporting reputation derived from squad ability.
+    pub(crate) reputation: i32,
+}
+
+/// A player's persisted state at one point in the career.
+pub(crate) struct PlayerSnapshot {
+    /// Demo player id, e.g. `p0042`.
+    pub(crate) id: String,
+    /// Player display name.
+    pub(crate) name: String,
+    /// Playing position.
+    pub(crate) position: Position,
+    /// Current ability, 1..=100.
+    pub(crate) ability: u8,
+    /// Potential ability, 1..=100.
+    pub(crate) potential: u8,
+    /// Current club demo id, or `None` for a free agent.
+    pub(crate) club: Option<String>,
+    /// Wage in thousands per year.
+    pub(crate) wage: i64,
+    /// Remaining contract length in years (`0` for free agents).
+    pub(crate) contract_years: u8,
+}
+
+/// The persistent slice of a whole world at one point in the career.
+pub(crate) struct WorldSnapshot {
+    /// Every club, in generation order.
+    pub(crate) clubs: Vec<ClubSnapshot>,
+    /// Every player, including free agents.
+    pub(crate) players: Vec<PlayerSnapshot>,
+}
+
+/// An injury or suspension active when a season finished.
+pub(crate) struct AvailabilitySnapshot {
+    /// Demo player id.
+    pub(crate) player_id: String,
+    /// `injury` or `suspension`.
+    pub(crate) kind: &'static str,
+    /// Human-readable reason.
+    pub(crate) reason: String,
+    /// Matches the player is expected to miss.
+    pub(crate) matches_remaining: i16,
+}
+
+/// One season's worth of persistence artifacts.
+pub(crate) struct SeasonCapture {
+    /// Every league and Liguilla match, in playing order.
+    pub(crate) matches: Vec<PlayedMatch>,
+    /// Every completed transfer, in execution order.
+    pub(crate) transfers: Vec<TransferMove>,
+    /// Injuries and suspensions active at the final whistle.
+    pub(crate) availability: Vec<AvailabilitySnapshot>,
+    /// World state after that season's offseason ran.
+    pub(crate) after: WorldSnapshot,
+}
+
+/// Everything a career produces for persistence.
+pub(crate) struct CareerCapture {
+    /// World state before the first transfer window.
+    pub(crate) initial: WorldSnapshot,
+    /// Per-season artifacts, oldest first.
+    pub(crate) seasons: Vec<SeasonCapture>,
 }

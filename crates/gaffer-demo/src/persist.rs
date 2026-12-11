@@ -1,14 +1,24 @@
-//! Persist a played demo season into PostgreSQL.
+//! Persist a played demo career into PostgreSQL.
 //!
 //! The demo uses short, human-readable ids (`club-01`, `p0001`, …) while the
 //! database uses 26-column `CHAR(26)` identifiers. [`IdMap`] deterministically
 //! converts one into the other, so foreign keys always line up without a
 //! database round-trip.
 //!
-//! Persistence writes a single world through the public `gaffer-db` repository
-//! methods. Nothing here reaches into `gaffer-db` internals.
+//! A whole career is written into a single world:
+//!
+//! 1. Clubs, players and their starting contracts are inserted once.
+//! 2. Every season writes its own season row, fixtures, results, standings,
+//!    transfers and availability.
+//! 3. After each offseason the surviving players, contracts and club budgets
+//!    are updated in place, and newly promoted youth or signed free agents are
+//!    inserted. Identifiers are scoped by world and demo id, never by season,
+//!    so a player keeps the same database id for the whole career.
+//!
+//! Persistence uses only the public `gaffer-db` repository methods. Nothing
+//! here reaches into `gaffer-db` internals.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 
 use chrono::{Duration, NaiveDate};
@@ -18,22 +28,24 @@ use gaffer_db::{
 };
 use gaffer_sim::Position;
 
-use crate::artifact::{PlayedMatch, SeasonArtifacts, TransferMove};
+use crate::artifact::{
+    AvailabilitySnapshot, CareerCapture, ClubSnapshot, PlayedMatch, PlayerSnapshot,
+    SeasonArtifacts, TransferMove, WorldSnapshot,
+};
 use crate::error::DemoError;
-use crate::model::DemoConfig;
+use crate::model::{DemoConfig, SeasonReport};
 use crate::rng::hash_str;
-use crate::world::World;
 
 /// Demo budgets and wages are expressed in thousands; the database stores cents.
 const THOUSANDS_TO_CENTS: i64 = 100_000;
 
-/// First matchday of the fictional season.
+/// First matchday of the fictional career.
 const SEASON_START_YEAR: i32 = 2026;
 
 /// Days between matchdays when a fixture date is materialised.
 const DAYS_PER_ROUND: i64 = 7;
 
-/// Prefix applied to each generated identifier, one per entity kind.
+/// Characters of the Crockford base32 alphabet used to build identifiers.
 const BASE32: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 /// Kinds of rows that need a deterministic database identifier.
@@ -90,6 +102,10 @@ impl EntityKind {
 /// into a 128-bit value, base32-encodes the low 125 bits into 25 characters and
 /// prepends a one-character kind prefix, producing a 26-character id that fits
 /// `CHAR(26)`.
+///
+/// Because the season is not part of the scope, a player or club keeps its
+/// database id for the whole career. Only the demo id (and kind) distinguishes
+/// rows.
 ///
 /// Because only 125 of the 128 hash bits are encoded, a collision is
 /// theoretically possible. It is never truncated silently: [`IdMap::map`]
@@ -196,19 +212,13 @@ pub(crate) fn validate_world_id(world_id: &str) -> Result<(), DemoError> {
     }
 }
 
-/// Counts of everything written for one persisted season.
+/// Counts written for one persisted season.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PersistSummary {
-    /// World the season was written into.
-    pub world_id: String,
+pub struct SeasonSummary {
+    /// One-based season number.
+    pub season: usize,
     /// Season row that groups fixtures, standings and transfers.
     pub season_id: String,
-    /// Clubs inserted.
-    pub clubs: usize,
-    /// Players inserted.
-    pub players: usize,
-    /// Contracts inserted.
-    pub contracts: usize,
     /// Fixtures inserted.
     pub fixtures: usize,
     /// Match results inserted.
@@ -219,10 +229,49 @@ pub struct PersistSummary {
     pub transfers: usize,
     /// Availability rows written (injuries plus suspensions).
     pub availability: usize,
+    /// New players inserted after the offseason.
+    pub players_inserted: usize,
+    /// New contracts inserted after the offseason.
+    pub contracts_inserted: usize,
+    /// Existing player abilities updated after the offseason.
+    pub player_updates: usize,
+    /// Existing contracts updated after the offseason.
+    pub contract_updates: usize,
+    /// Club budgets updated after the offseason.
+    pub budget_updates: usize,
+}
+
+/// Counts of everything written for a persisted career.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PersistSummary {
+    /// World the career was written into.
+    pub world_id: String,
+    /// Season row of the first persisted season.
+    pub season_id: String,
+    /// Clubs inserted.
+    pub clubs: usize,
+    /// Players inserted over the whole career.
+    pub players: usize,
+    /// Contract rows inserted over the whole career.
+    pub contracts: usize,
+    /// Fixtures inserted across every season.
+    pub fixtures: usize,
+    /// Match results inserted across every season.
+    pub match_results: usize,
+    /// Standings rows written across every season.
+    pub standings: usize,
+    /// Transfers recorded across every season.
+    pub transfers: usize,
+    /// Availability rows written across every season.
+    pub availability: usize,
+    /// AI seats created for the world's clubs.
+    pub seats: usize,
     /// Seasons requested for the career.
     pub planned_seasons: usize,
     /// Seasons actually written to PostgreSQL.
     pub persisted_seasons: usize,
+    /// Per-season breakdown, oldest first.
+    pub seasons: Vec<SeasonSummary>,
 }
 
 impl PersistSummary {
@@ -231,38 +280,70 @@ impl PersistSummary {
     pub fn render(&self) -> String {
         let mut out = String::new();
         let _ = writeln!(out, "persisted world {}", self.world_id);
-        let _ = writeln!(out, "  season          {}", self.season_id);
+        let _ = writeln!(
+            out,
+            "  seasons         {}/{}",
+            self.persisted_seasons, self.planned_seasons
+        );
         let _ = writeln!(out, "  clubs           {}", self.clubs);
         let _ = writeln!(out, "  players         {}", self.players);
         let _ = writeln!(out, "  contracts       {}", self.contracts);
-        let _ = writeln!(out, "  fixtures        {}", self.fixtures);
-        let _ = writeln!(out, "  match results   {}", self.match_results);
-        let _ = writeln!(out, "  standings       {}", self.standings);
-        let _ = writeln!(out, "  transfers       {}", self.transfers);
-        let _ = writeln!(out, "  availability    {}", self.availability);
-        if self.planned_seasons > self.persisted_seasons {
-            let _ = writeln!(
-                out,
-                "note: the career requested {} seasons but gaffer-db persistence is single-season; only season {} was written",
-                self.planned_seasons, self.persisted_seasons
-            );
+        let _ = writeln!(out, "  seats           {}", self.seats);
+        for season in &self.seasons {
+            let _ = writeln!(out, "  season {} ({})", season.season, season.season_id);
+            let _ = writeln!(out, "    fixtures        {}", season.fixtures);
+            let _ = writeln!(out, "    match results   {}", season.match_results);
+            let _ = writeln!(out, "    standings       {}", season.standings);
+            let _ = writeln!(out, "    transfers       {}", season.transfers);
+            let _ = writeln!(out, "    availability    {}", season.availability);
+            let offseason = season.players_inserted
+                + season.contracts_inserted
+                + season.player_updates
+                + season.contract_updates
+                + season.budget_updates;
+            if offseason > 0 {
+                let _ = writeln!(
+                    out,
+                    "    offseason       +{} players, +{} contracts, {} ability updates, {} contract updates, {} budget updates",
+                    season.players_inserted,
+                    season.contracts_inserted,
+                    season.player_updates,
+                    season.contract_updates,
+                    season.budget_updates
+                );
+            }
         }
+        let _ = writeln!(
+            out,
+            "  totals          fixtures {}, results {}, standings {}, transfers {}, availability {}",
+            self.fixtures, self.match_results, self.standings, self.transfers, self.availability
+        );
         let _ = writeln!(out, "verify with:");
         let _ = writeln!(
             out,
-            "  docker exec infra-postgres-1 psql -U admin -d opengaffer -c \"SELECT count(*) FROM world.clubs WHERE world_id = '{}'\"",
+            "  docker exec infra-postgres-1 psql -U admin -d opengaffer -c \"SELECT count(*) FROM world.seasons WHERE world_id = '{}'\"",
             self.world_id
         );
         let _ = writeln!(
             out,
-            "  docker exec infra-postgres-1 psql -U admin -d opengaffer -c \"SELECT position, club_id, points FROM world.standings WHERE world_id = '{}' ORDER BY position\"",
+            "  docker exec infra-postgres-1 psql -U admin -d opengaffer -c \"SELECT season_id, count(*) FROM world.fixtures WHERE world_id = '{}' GROUP BY season_id ORDER BY season_id\"",
+            self.world_id
+        );
+        let _ = writeln!(
+            out,
+            "  docker exec infra-postgres-1 psql -U admin -d opengaffer -c \"SELECT position, club_id, points FROM world.standings WHERE world_id = '{}' ORDER BY season_id, position\"",
             self.world_id
         );
         out
     }
 }
 
-/// Plays the demo and persists the completed season into PostgreSQL.
+/// Plays the career and persists every season into PostgreSQL.
+///
+/// `--seasons 1` keeps the original single-season behaviour: one played season
+/// is written without applying an offseason. Longer careers write one season
+/// row per played season and apply each offseason's roster, contract and budget
+/// updates.
 ///
 /// # Errors
 ///
@@ -274,7 +355,6 @@ pub async fn persist_season(
     world_id: Option<String>,
 ) -> Result<PersistSummary, DemoError> {
     let planned_seasons = config.seasons.clamp(1, 10);
-    let artifacts = crate::play(config)?;
 
     let world_id = match world_id {
         Some(id) => {
@@ -293,336 +373,603 @@ pub async fn persist_season(
     )
     .await?;
 
-    let mut summary = write_season(db, &world_id, config, artifacts).await?;
-    summary.planned_seasons = planned_seasons;
-    summary.persisted_seasons = 1;
-    Ok(summary)
+    if planned_seasons == 1 {
+        persist_single_season(db, &world_id, config).await
+    } else {
+        persist_career(db, &world_id, config).await
+    }
 }
 
-async fn write_season(
+/// Persists a one-season demo exactly as in the original single-season mode.
+async fn persist_single_season(
     db: &Database,
     world_id: &str,
     config: DemoConfig,
-    artifacts: SeasonArtifacts,
 ) -> Result<PersistSummary, DemoError> {
     let SeasonArtifacts {
         report,
         world,
         matches,
         transfers,
-    } = artifacts;
+    } = crate::play(config)?;
 
-    let mut ids = IdMap::new(world_id, config.seed);
+    let snapshot = world.persist_snapshot();
+    let availability = world.availability_snapshot();
 
-    // Map every entity up front so foreign keys are consistent by construction.
-    let club_ids: HashMap<String, String> = world
-        .clubs
-        .iter()
-        .map(|club| Ok((club.id.clone(), ids.map(EntityKind::Club, &club.id)?)))
-        .collect::<Result<_, DemoError>>()?;
-    let player_ids: Vec<String> = world
-        .players
-        .iter()
-        .map(|player| ids.map(EntityKind::Player, &player.id))
-        .collect::<Result<_, DemoError>>()?;
-    let competition_id = ids.map(EntityKind::Competition, "liga-mx")?;
-    let season_id = ids.map(EntityKind::Season, "season")?;
-
-    let mut club_count = 0usize;
-    for (index, club) in world.clubs.iter().enumerate() {
-        let club_id = club_ids
-            .get(&club.id)
-            .expect("club id was mapped above")
-            .clone();
-        db.insert_club(
-            world_id,
-            &NewClub {
-                id: club_id,
-                name: club.name.clone(),
-                short_name: short_name(&club.name),
-                budget_cents: club.budget.saturating_mul(THOUSANDS_TO_CENTS),
-                wage_budget_cents: club.wage_budget.saturating_mul(THOUSANDS_TO_CENTS),
-                reputation: reputation(&world, index),
-            },
-        )
+    let mut persister = Persister::new(db, world_id, config.seed);
+    persister.insert_clubs(&snapshot.clubs).await?;
+    let seats = persister.ensure_seats().await?;
+    persister.insert_players(&snapshot.players).await?;
+    persister
+        .insert_initial_contracts(&snapshot.players, SEASON_START_YEAR)
         .await?;
-        club_count += 1;
-    }
 
-    let mut player_count = 0usize;
-    for (player, player_id) in world.players.iter().zip(&player_ids) {
-        db.insert_player(
-            world_id,
-            &NewPlayer {
-                id: player_id.clone(),
-                name: player.name.clone(),
-                birth_date: birth_date(&player.id),
-                position: position_name(player.position).to_owned(),
-                ability: i16::from(player.ability),
-                potential: i16::from(player.potential),
-            },
-        )
+    let season = persister
+        .write_season(&report, &matches, &transfers, &availability, 0)
         .await?;
-        player_count += 1;
-    }
 
-    let mut contract_count = 0usize;
-    for (player, player_id) in world.players.iter().zip(&player_ids) {
-        let Some(club_index) = player.club else {
-            continue;
-        };
-        let club_id = club_ids
-            .get(&world.clubs[club_index].id)
-            .expect("club id was mapped above")
-            .clone();
-        let contract_id = ids.map(
-            EntityKind::Contract,
-            &format!("{}-{}", world.clubs[club_index].id, player.id),
-        )?;
-        let (signed_on, expires_on) = contract_dates(player.contract_years);
-        db.insert_contract(
-            world_id,
-            &NewContract {
-                id: contract_id,
-                player_id: player_id.clone(),
-                club_id,
-                wage_cents: player.wage.saturating_mul(THOUSANDS_TO_CENTS),
-                years_remaining: i16::from(player.contract_years),
-                signed_on,
-                expires_on,
-                active: true,
-            },
-        )
-        .await?;
-        contract_count += 1;
-    }
-
-    let season_start = season_start();
-    let season_end = season_end();
-    db.create_season(
-        world_id,
-        &NewSeason {
-            id: season_id.clone(),
-            competition_id,
-            edition_id: None,
-            name: format!("Apertura {SEASON_START_YEAR}"),
-            status: "finished".to_owned(),
-            seed: i64::try_from(config.seed).unwrap_or(i64::MAX),
-            starts_on: season_start,
-            ends_on: season_end,
-        },
-    )
-    .await?;
-
-    let max_league_round = matches
-        .iter()
-        .filter(|matched| matched.round < 100)
-        .map(|matched| matched.round)
-        .max()
-        .unwrap_or(0);
-
-    let mut fixture_count = 0usize;
-    let mut result_count = 0usize;
-    for matched in &matches {
-        let home_id = club_ids
-            .get(&matched.home_club)
-            .ok_or_else(|| {
-                DemoError::Persistence(format!(
-                    "fixture references unknown home club `{}`",
-                    matched.home_club
-                ))
-            })?
-            .clone();
-        let away_id = club_ids
-            .get(&matched.away_club)
-            .ok_or_else(|| {
-                DemoError::Persistence(format!(
-                    "fixture references unknown away club `{}`",
-                    matched.away_club
-                ))
-            })?
-            .clone();
-
-        let fixture_id = ids.map(EntityKind::Fixture, &fixture_key(matched))?;
-        db.insert_fixture(
-            world_id,
-            &NewFixture {
-                id: fixture_id.clone(),
-                season_id: season_id.clone(),
-                round: matched.round,
-                leg: matched.leg,
-                home_club_id: home_id,
-                away_club_id: away_id,
-                match_date: fixture_date(matched.round, max_league_round),
-                status: "played".to_owned(),
-            },
-        )
-        .await?;
-        fixture_count += 1;
-
-        let report_json = serde_json::to_value(&matched.report).map_err(|error| {
-            DemoError::Persistence(format!("cannot serialise match report: {error}"))
-        })?;
-        db.record_match_result(
-            world_id,
-            &NewMatchResult {
-                fixture_id,
-                home_goals: i16::from(matched.report.home_goals),
-                away_goals: i16::from(matched.report.away_goals),
-                report_json,
-                digest: matched.report.trace_hash.clone(),
-            },
-        )
-        .await?;
-        result_count += 1;
-    }
-
-    // The final league table is the standings snapshot for the season.
-    let mut club_id_by_name: HashMap<&str, &str> = HashMap::new();
-    for club in &world.clubs {
-        club_id_by_name.insert(club.name.as_str(), club.id.as_str());
-    }
-    let mut standing_count = 0usize;
-    for row in &report.table {
-        let demo_club_id = club_id_by_name.get(row.club.as_str()).ok_or_else(|| {
-            DemoError::Persistence(format!("standings reference unknown club `{}`", row.club))
-        })?;
-        let club_id = club_ids
-            .get(*demo_club_id)
-            .expect("club id was mapped above")
-            .clone();
-        db.upsert_standing(
-            world_id,
-            &NewStanding {
-                season_id: season_id.clone(),
-                club_id,
-                played: i32::try_from(row.played).unwrap_or(i32::MAX),
-                won: i32::try_from(row.won).unwrap_or(i32::MAX),
-                drawn: i32::try_from(row.drawn).unwrap_or(i32::MAX),
-                lost: i32::try_from(row.lost).unwrap_or(i32::MAX),
-                goals_for: i32::try_from(row.goals_for).unwrap_or(i32::MAX),
-                goals_against: i32::try_from(row.goals_against).unwrap_or(i32::MAX),
-                points: i32::try_from(row.points).unwrap_or(i32::MAX),
-                position: i32::try_from(row.position).unwrap_or(i32::MAX),
-            },
-        )
-        .await?;
-        standing_count += 1;
-    }
-
-    let mut transfer_count = 0usize;
-    for (index, movement) in transfers.iter().enumerate() {
-        let transfer_id = ids.map(
-            EntityKind::Transfer,
-            &format!("{index}-{}-{}", movement.player_id, movement.to_club_id),
-        )?;
-        let to_club_id = club_ids
-            .get(&movement.to_club_id)
-            .ok_or_else(|| {
-                DemoError::Persistence(format!(
-                    "transfer references unknown destination club `{}`",
-                    movement.to_club_id
-                ))
-            })?
-            .clone();
-        let from_club_id = match &movement.from_club_id {
-            Some(from) => Some(
-                club_ids
-                    .get(from)
-                    .ok_or_else(|| {
-                        DemoError::Persistence(format!(
-                            "transfer references unknown source club `{from}`"
-                        ))
-                    })?
-                    .clone(),
-            ),
-            None => None,
-        };
-        db.record_transfer(
-            world_id,
-            &NewTransfer {
-                id: transfer_id,
-                season_id: season_id.clone(),
-                player_id: transfer_player_id(&player_ids, &world, movement)?,
-                from_club_id,
-                to_club_id,
-                fee_cents: movement.fee.saturating_mul(THOUSANDS_TO_CENTS),
-                wage_cents: movement.wage.saturating_mul(THOUSANDS_TO_CENTS),
-            },
-        )
-        .await?;
-        transfer_count += 1;
-    }
-
-    let mut availability_count = 0usize;
-    for (player, player_id) in world.players.iter().zip(&player_ids) {
-        if player.injured > 0 {
-            db.set_player_availability(
-                world_id,
-                &NewPlayerAvailability {
-                    player_id: player_id.clone(),
-                    kind: "injury".to_owned(),
-                    reason: format!("Out for {} match(es)", player.injured),
-                    matches_remaining: i16::from(player.injured),
-                },
-            )
-            .await?;
-            availability_count += 1;
-        }
-        if player.suspended > 0 {
-            db.set_player_availability(
-                world_id,
-                &NewPlayerAvailability {
-                    player_id: player_id.clone(),
-                    kind: "suspension".to_owned(),
-                    reason: "Suspended after a red card".to_owned(),
-                    matches_remaining: i16::from(player.suspended),
-                },
-            )
-            .await?;
-            availability_count += 1;
-        }
-    }
-
-    Ok(PersistSummary {
-        world_id: world_id.to_owned(),
-        season_id,
-        clubs: club_count,
-        players: player_count,
-        contracts: contract_count,
-        fixtures: fixture_count,
-        match_results: result_count,
-        standings: standing_count,
-        transfers: transfer_count,
-        availability: availability_count,
-        planned_seasons: 1,
-        persisted_seasons: 1,
-    })
+    Ok(persister.summary(vec![season], 1, seats))
 }
 
-/// Resolves the database player id for a transfer via the player's demo id.
-fn transfer_player_id(
-    player_ids: &[String],
-    world: &World,
-    movement: &TransferMove,
-) -> Result<String, DemoError> {
-    world
-        .players
-        .iter()
-        .position(|player| player.id == movement.player_id)
-        .and_then(|index| player_ids.get(index).cloned())
-        .ok_or_else(|| {
-            DemoError::Persistence(format!(
-                "transfer references unknown player `{}`",
-                movement.player_id
-            ))
+/// Persists every season of a multi-season career into one world.
+async fn persist_career(
+    db: &Database,
+    world_id: &str,
+    config: DemoConfig,
+) -> Result<PersistSummary, DemoError> {
+    let (career, CareerCapture { initial, seasons }) = crate::career::run_capturing(config)?;
+
+    let mut persister = Persister::new(db, world_id, config.seed);
+    persister.insert_clubs(&initial.clubs).await?;
+    let seats = persister.ensure_seats().await?;
+    persister.insert_players(&initial.players).await?;
+    persister
+        .insert_initial_contracts(&initial.players, SEASON_START_YEAR)
+        .await?;
+
+    let mut summaries = Vec::with_capacity(seasons.len());
+    for (index, capture) in seasons.iter().enumerate() {
+        let report = &career.seasons[index];
+        let mut summary = persister
+            .write_season(
+                report,
+                &capture.matches,
+                &capture.transfers,
+                &capture.availability,
+                index,
+            )
+            .await?;
+
+        let next_year = SEASON_START_YEAR + i32::try_from(index + 1).unwrap_or(0);
+        let counts = persister.sync_world(&capture.after, next_year).await?;
+        summary.players_inserted = counts.players_inserted;
+        summary.contracts_inserted = counts.contracts_inserted;
+        summary.player_updates = counts.player_updates;
+        summary.contract_updates = counts.contract_updates;
+        summary.budget_updates = counts.budget_updates;
+        summaries.push(summary);
+    }
+
+    Ok(persister.summary(summaries, config.seasons, seats))
+}
+
+/// Number of rows written by [`Persister::sync_world`].
+#[derive(Debug, Default)]
+struct SyncCounts {
+    players_inserted: usize,
+    contracts_inserted: usize,
+    player_updates: usize,
+    contract_updates: usize,
+    budget_updates: usize,
+}
+
+/// Stateful writer that keeps demo ids, database ids and inserted rows aligned
+/// across every season.
+struct Persister<'a> {
+    db: &'a Database,
+    world_id: String,
+    ids: IdMap,
+    club_ids: HashMap<String, String>,
+    club_by_name: HashMap<String, String>,
+    player_ids: HashMap<String, String>,
+    contract_ids: HashMap<String, String>,
+    contract_club: HashMap<String, String>,
+    contract_signed: HashMap<String, NaiveDate>,
+    inserted_players: HashSet<String>,
+    inserted_contracts: HashSet<String>,
+    known_availability: HashSet<(String, String)>,
+}
+
+impl<'a> Persister<'a> {
+    fn new(db: &'a Database, world_id: &str, seed: u64) -> Self {
+        Self {
+            db,
+            world_id: world_id.to_owned(),
+            ids: IdMap::new(world_id, seed),
+            club_ids: HashMap::new(),
+            club_by_name: HashMap::new(),
+            player_ids: HashMap::new(),
+            contract_ids: HashMap::new(),
+            contract_club: HashMap::new(),
+            contract_signed: HashMap::new(),
+            inserted_players: HashSet::new(),
+            inserted_contracts: HashSet::new(),
+            known_availability: HashSet::new(),
+        }
+    }
+
+    fn map_club(&mut self, demo_id: &str) -> Result<String, DemoError> {
+        if let Some(id) = self.club_ids.get(demo_id) {
+            return Ok(id.clone());
+        }
+        let id = self.ids.map(EntityKind::Club, demo_id)?;
+        self.club_ids.insert(demo_id.to_owned(), id.clone());
+        Ok(id)
+    }
+
+    fn map_player(&mut self, demo_id: &str) -> Result<String, DemoError> {
+        if let Some(id) = self.player_ids.get(demo_id) {
+            return Ok(id.clone());
+        }
+        let id = self.ids.map(EntityKind::Player, demo_id)?;
+        self.player_ids.insert(demo_id.to_owned(), id.clone());
+        Ok(id)
+    }
+
+    fn map_contract(&mut self, player_demo_id: &str) -> Result<String, DemoError> {
+        if let Some(id) = self.contract_ids.get(player_demo_id) {
+            return Ok(id.clone());
+        }
+        let id = self.ids.map(EntityKind::Contract, player_demo_id)?;
+        self.contract_ids
+            .insert(player_demo_id.to_owned(), id.clone());
+        Ok(id)
+    }
+
+    async fn insert_clubs(&mut self, clubs: &[ClubSnapshot]) -> Result<(), DemoError> {
+        for club in clubs {
+            let id = self.map_club(&club.id)?;
+            self.db
+                .insert_club(
+                    &self.world_id,
+                    &NewClub {
+                        id,
+                        name: club.name.clone(),
+                        short_name: short_name(&club.name),
+                        budget_cents: club.budget.saturating_mul(THOUSANDS_TO_CENTS),
+                        wage_budget_cents: club.wage_budget.saturating_mul(THOUSANDS_TO_CENTS),
+                        reputation: club.reputation,
+                    },
+                )
+                .await?;
+            self.club_by_name.insert(club.name.clone(), club.id.clone());
+        }
+        Ok(())
+    }
+
+    async fn insert_players(&mut self, players: &[PlayerSnapshot]) -> Result<(), DemoError> {
+        for player in players {
+            self.ensure_player(player).await?;
+        }
+        Ok(())
+    }
+
+    /// Creates an AI seat for every persisted club, without disturbing claims.
+    async fn ensure_seats(&mut self) -> Result<usize, DemoError> {
+        let inserted = self.db.ensure_seats_for_world(&self.world_id).await?;
+        Ok(usize::try_from(inserted).unwrap_or(0))
+    }
+
+    async fn ensure_player(&mut self, player: &PlayerSnapshot) -> Result<bool, DemoError> {
+        if self.inserted_players.contains(&player.id) {
+            return Ok(false);
+        }
+        let id = self.map_player(&player.id)?;
+        self.db
+            .insert_player(
+                &self.world_id,
+                &NewPlayer {
+                    id,
+                    name: player.name.clone(),
+                    birth_date: birth_date(&player.id),
+                    position: position_name(player.position).to_owned(),
+                    ability: i16::from(player.ability),
+                    potential: i16::from(player.potential),
+                },
+            )
+            .await?;
+        self.inserted_players.insert(player.id.clone());
+        Ok(true)
+    }
+
+    async fn insert_initial_contracts(
+        &mut self,
+        players: &[PlayerSnapshot],
+        year: i32,
+    ) -> Result<(), DemoError> {
+        for player in players {
+            if player.club.is_some() {
+                self.insert_contract(player, year).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn insert_contract(
+        &mut self,
+        player: &PlayerSnapshot,
+        year: i32,
+    ) -> Result<(), DemoError> {
+        let Some(demo_club) = &player.club else {
+            return Ok(());
+        };
+        let club_id = self.map_club(demo_club)?;
+        let player_id = self.map_player(&player.id)?;
+        let contract_id = self.map_contract(&player.id)?;
+        let signed_on = contract_signed_on(year);
+        let expires_on = signed_on + Duration::days(i64::from(player.contract_years) * 365);
+
+        self.db
+            .insert_contract(
+                &self.world_id,
+                &NewContract {
+                    id: contract_id.clone(),
+                    player_id,
+                    club_id: club_id.clone(),
+                    wage_cents: player.wage.saturating_mul(THOUSANDS_TO_CENTS),
+                    years_remaining: i16::from(player.contract_years),
+                    signed_on,
+                    expires_on,
+                    active: true,
+                },
+            )
+            .await?;
+
+        self.contract_club.insert(player.id.clone(), club_id);
+        self.contract_signed.insert(player.id.clone(), signed_on);
+        self.inserted_contracts.insert(contract_id);
+        Ok(())
+    }
+
+    /// Applies an offseason snapshot: new players, ability/contract changes and
+    /// club budgets.
+    async fn sync_world(
+        &mut self,
+        snapshot: &WorldSnapshot,
+        next_year: i32,
+    ) -> Result<SyncCounts, DemoError> {
+        let mut counts = SyncCounts::default();
+
+        for player in &snapshot.players {
+            if !self.inserted_players.contains(&player.id) {
+                self.ensure_player(player).await?;
+                counts.players_inserted += 1;
+                if player.club.is_some() {
+                    self.insert_contract(player, next_year).await?;
+                    counts.contracts_inserted += 1;
+                }
+                continue;
+            }
+
+            let player_id = self.map_player(&player.id)?;
+            self.db
+                .update_player_ability(
+                    &self.world_id,
+                    &player_id,
+                    i16::from(player.ability),
+                    i16::from(player.potential),
+                )
+                .await?;
+            counts.player_updates += 1;
+
+            match &player.club {
+                Some(demo_club) => {
+                    let club_id = self.map_club(demo_club)?;
+                    let contract_id = self.map_contract(&player.id)?;
+                    let signed_on = self
+                        .contract_signed
+                        .get(&player.id)
+                        .copied()
+                        .unwrap_or_else(|| contract_signed_on(next_year));
+                    let expires_on =
+                        signed_on + Duration::days(i64::from(player.contract_years) * 365);
+
+                    if self.inserted_contracts.contains(&contract_id) {
+                        self.db
+                            .update_contract(
+                                &self.world_id,
+                                &contract_id,
+                                &club_id,
+                                player.wage.saturating_mul(THOUSANDS_TO_CENTS),
+                                i16::from(player.contract_years),
+                                true,
+                                expires_on,
+                            )
+                            .await?;
+                        counts.contract_updates += 1;
+                    } else {
+                        self.insert_contract(player, next_year).await?;
+                        counts.contracts_inserted += 1;
+                    }
+                    self.contract_club.insert(player.id.clone(), club_id);
+                }
+                None => {
+                    // A released player keeps the row, deactivated at the last club.
+                    if let Some(club_id) = self.contract_club.get(&player.id).cloned() {
+                        let contract_id = self.map_contract(&player.id)?;
+                        let signed_on = self
+                            .contract_signed
+                            .get(&player.id)
+                            .copied()
+                            .unwrap_or_else(|| contract_signed_on(next_year));
+                        self.db
+                            .update_contract(
+                                &self.world_id,
+                                &contract_id,
+                                &club_id,
+                                player.wage.saturating_mul(THOUSANDS_TO_CENTS),
+                                0,
+                                false,
+                                signed_on,
+                            )
+                            .await?;
+                        counts.contract_updates += 1;
+                    }
+                }
+            }
+        }
+
+        for club in &snapshot.clubs {
+            let club_id = self.map_club(&club.id)?;
+            self.db
+                .update_club_budgets(
+                    &self.world_id,
+                    &club_id,
+                    club.budget.saturating_mul(THOUSANDS_TO_CENTS),
+                    club.wage_budget.saturating_mul(THOUSANDS_TO_CENTS),
+                )
+                .await?;
+            counts.budget_updates += 1;
+        }
+
+        Ok(counts)
+    }
+
+    /// Writes one season row, its fixtures/results, standings, transfers and
+    /// availability, then marks the season finished.
+    async fn write_season(
+        &mut self,
+        report: &SeasonReport,
+        matches: &[PlayedMatch],
+        transfers: &[TransferMove],
+        availability: &[AvailabilitySnapshot],
+        season_index: usize,
+    ) -> Result<SeasonSummary, DemoError> {
+        let year = SEASON_START_YEAR + i32::try_from(season_index).unwrap_or(0);
+        let start = season_start(year);
+        let season_id = self
+            .ids
+            .map(EntityKind::Season, &format!("season-{}", season_index + 1))?;
+        let competition_id = self.ids.map(EntityKind::Competition, "liga-mx")?;
+
+        self.db
+            .create_season(
+                &self.world_id,
+                &NewSeason {
+                    id: season_id.clone(),
+                    competition_id,
+                    edition_id: None,
+                    name: format!("Apertura {year}"),
+                    status: "scheduled".to_owned(),
+                    seed: i64::try_from(report.seed).unwrap_or(i64::MAX),
+                    starts_on: start,
+                    ends_on: season_end(year),
+                },
+            )
+            .await?;
+
+        let max_league_round = matches
+            .iter()
+            .filter(|matched| matched.round < 100)
+            .map(|matched| matched.round)
+            .max()
+            .unwrap_or(0);
+
+        let mut fixture_count = 0usize;
+        let mut result_count = 0usize;
+        for matched in matches {
+            let home_id = self.map_club(&matched.home_club)?;
+            let away_id = self.map_club(&matched.away_club)?;
+            let fixture_id = self
+                .ids
+                .map(EntityKind::Fixture, &fixture_key(season_index, matched))?;
+            self.db
+                .insert_fixture(
+                    &self.world_id,
+                    &NewFixture {
+                        id: fixture_id.clone(),
+                        season_id: season_id.clone(),
+                        round: matched.round,
+                        leg: matched.leg,
+                        home_club_id: home_id,
+                        away_club_id: away_id,
+                        match_date: fixture_date(start, matched.round, max_league_round),
+                        status: "played".to_owned(),
+                    },
+                )
+                .await?;
+            fixture_count += 1;
+
+            let report_json = serde_json::to_value(&matched.report).map_err(|error| {
+                DemoError::Persistence(format!("cannot serialise match report: {error}"))
+            })?;
+            self.db
+                .record_match_result(
+                    &self.world_id,
+                    &NewMatchResult {
+                        fixture_id,
+                        home_goals: i16::from(matched.report.home_goals),
+                        away_goals: i16::from(matched.report.away_goals),
+                        report_json,
+                        digest: matched.report.trace_hash.clone(),
+                    },
+                )
+                .await?;
+            result_count += 1;
+        }
+
+        let mut standing_count = 0usize;
+        for row in &report.table {
+            let demo_club_id = self
+                .club_by_name
+                .get(row.club.as_str())
+                .cloned()
+                .ok_or_else(|| {
+                    DemoError::Persistence(format!(
+                        "standings reference unknown club `{}`",
+                        row.club
+                    ))
+                })?;
+            let club_id = self.map_club(&demo_club_id)?;
+            self.db
+                .upsert_standing(
+                    &self.world_id,
+                    &NewStanding {
+                        season_id: season_id.clone(),
+                        club_id,
+                        played: i32::try_from(row.played).unwrap_or(i32::MAX),
+                        won: i32::try_from(row.won).unwrap_or(i32::MAX),
+                        drawn: i32::try_from(row.drawn).unwrap_or(i32::MAX),
+                        lost: i32::try_from(row.lost).unwrap_or(i32::MAX),
+                        goals_for: i32::try_from(row.goals_for).unwrap_or(i32::MAX),
+                        goals_against: i32::try_from(row.goals_against).unwrap_or(i32::MAX),
+                        points: i32::try_from(row.points).unwrap_or(i32::MAX),
+                        position: i32::try_from(row.position).unwrap_or(i32::MAX),
+                    },
+                )
+                .await?;
+            standing_count += 1;
+        }
+
+        let mut transfer_count = 0usize;
+        for (index, movement) in transfers.iter().enumerate() {
+            let transfer_id = self.ids.map(
+                EntityKind::Transfer,
+                &format!(
+                    "s{season_index}:{index}:{}:{}",
+                    movement.player_id, movement.to_club_id
+                ),
+            )?;
+            let player_id = self.map_player(&movement.player_id)?;
+            let to_club_id = self.map_club(&movement.to_club_id)?;
+            let from_club_id = match &movement.from_club_id {
+                Some(from) => Some(self.map_club(from)?),
+                None => None,
+            };
+            self.db
+                .record_transfer(
+                    &self.world_id,
+                    &NewTransfer {
+                        id: transfer_id,
+                        season_id: season_id.clone(),
+                        player_id,
+                        from_club_id,
+                        to_club_id,
+                        fee_cents: movement.fee.saturating_mul(THOUSANDS_TO_CENTS),
+                        wage_cents: movement.wage.saturating_mul(THOUSANDS_TO_CENTS),
+                    },
+                )
+                .await?;
+            transfer_count += 1;
+        }
+
+        let mut current_availability: HashSet<(String, String)> = HashSet::new();
+        for entry in availability {
+            let player_id = self.map_player(&entry.player_id)?;
+            self.db
+                .set_player_availability(
+                    &self.world_id,
+                    &NewPlayerAvailability {
+                        player_id,
+                        kind: entry.kind.to_owned(),
+                        reason: entry.reason.clone(),
+                        matches_remaining: entry.matches_remaining,
+                    },
+                )
+                .await?;
+            current_availability.insert((entry.player_id.clone(), entry.kind.to_owned()));
+        }
+        // Injuries and suspensions from an earlier season must not leak into
+        // this one: zero out the entries that are no longer present.
+        let stale: Vec<(String, String)> = self
+            .known_availability
+            .difference(&current_availability)
+            .cloned()
+            .collect();
+        for (player_demo_id, kind) in stale {
+            let player_id = self.map_player(&player_demo_id)?;
+            self.db
+                .set_player_availability(
+                    &self.world_id,
+                    &NewPlayerAvailability {
+                        player_id,
+                        kind,
+                        reason: "Recovered".to_owned(),
+                        matches_remaining: 0,
+                    },
+                )
+                .await?;
+        }
+        self.known_availability = current_availability;
+
+        self.db
+            .update_season_status(&self.world_id, &season_id, "finished")
+            .await?;
+
+        Ok(SeasonSummary {
+            season: season_index + 1,
+            season_id,
+            fixtures: fixture_count,
+            match_results: result_count,
+            standings: standing_count,
+            transfers: transfer_count,
+            availability: availability.len(),
+            players_inserted: 0,
+            contracts_inserted: 0,
+            player_updates: 0,
+            contract_updates: 0,
+            budget_updates: 0,
         })
+    }
+
+    fn summary(&self, seasons: Vec<SeasonSummary>, planned: usize, seats: usize) -> PersistSummary {
+        let season_id = seasons
+            .first()
+            .map(|season| season.season_id.clone())
+            .unwrap_or_default();
+        PersistSummary {
+            world_id: self.world_id.clone(),
+            season_id,
+            clubs: self.club_ids.len(),
+            players: self.inserted_players.len(),
+            contracts: self.inserted_contracts.len(),
+            fixtures: seasons.iter().map(|season| season.fixtures).sum(),
+            match_results: seasons.iter().map(|season| season.match_results).sum(),
+            standings: seasons.iter().map(|season| season.standings).sum(),
+            transfers: seasons.iter().map(|season| season.transfers).sum(),
+            availability: seasons.iter().map(|season| season.availability).sum(),
+            seats,
+            planned_seasons: planned,
+            persisted_seasons: seasons.len(),
+            seasons,
+        }
+    }
 }
 
-/// Stable fixture key from the demo's round, leg and club ids.
-fn fixture_key(matched: &PlayedMatch) -> String {
+/// Stable fixture key from the season, round, leg and club ids.
+fn fixture_key(season_index: usize, matched: &PlayedMatch) -> String {
     format!(
-        "{}:{}:{}:{}",
+        "s{season_index}:{}:{}:{}:{}",
         matched.round, matched.leg, matched.home_club, matched.away_club
     )
 }
@@ -652,19 +999,6 @@ fn short_name(name: &str) -> String {
     }
 }
 
-/// Sporting reputation from the final squad's average ability.
-fn reputation(world: &World, club: usize) -> i32 {
-    let squad = &world.clubs[club].squad;
-    if squad.is_empty() {
-        return 0;
-    }
-    let total: i64 = squad
-        .iter()
-        .map(|&player| i64::from(world.players[player].ability))
-        .sum();
-    i32::try_from(total / squad.len() as i64).unwrap_or(0)
-}
-
 /// Deterministic, valid birth date derived from the player's demo id.
 fn birth_date(player_id: &str) -> NaiveDate {
     let hash = hash_str(player_id);
@@ -681,32 +1015,30 @@ fn potential(ability: u8, player_id: &str) -> i16 {
     (i16::from(ability) + headroom).min(100)
 }
 
-/// Season start date used for contracts and fixture scheduling.
-fn season_start() -> NaiveDate {
-    NaiveDate::from_ymd_opt(SEASON_START_YEAR, 1, 10).expect("valid season start")
+/// Season start date for a given calendar year.
+fn season_start(year: i32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(year, 1, 10).expect("valid season start")
 }
 
-/// Season end date.
-fn season_end() -> NaiveDate {
-    NaiveDate::from_ymd_opt(SEASON_START_YEAR, 5, 31).expect("valid season end")
+/// Season end date for a given calendar year.
+fn season_end(year: i32) -> NaiveDate {
+    NaiveDate::from_ymd_opt(year, 5, 31).expect("valid season end")
 }
 
-/// Contract signing and expiry dates for a given remaining term.
-fn contract_dates(years: u8) -> (NaiveDate, NaiveDate) {
-    let signed_on = season_start() - Duration::days(30);
-    let expires_on = signed_on + Duration::days(i64::from(years) * 365);
-    (signed_on, expires_on)
+/// Contract signing date for a given season year.
+fn contract_signed_on(year: i32) -> NaiveDate {
+    season_start(year) - Duration::days(30)
 }
 
 /// Materialises a match date from its matchday, keeping Liguilla rounds after
 /// the league calendar.
-fn fixture_date(round: i32, max_league_round: i32) -> NaiveDate {
+fn fixture_date(season_start: NaiveDate, round: i32, max_league_round: i32) -> NaiveDate {
     let offset = if round >= 100 {
         max_league_round.saturating_add(round - 100)
     } else {
         (round - 1).max(0)
     };
-    season_start() + Duration::days(i64::from(offset) * DAYS_PER_ROUND)
+    season_start + Duration::days(i64::from(offset) * DAYS_PER_ROUND)
 }
 
 /// Deduplicates a list of ids, returning an error on the first repeat.
