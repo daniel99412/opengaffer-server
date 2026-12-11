@@ -1,7 +1,7 @@
 //! `world.create`, exercised against a real PostgreSQL database.
 
 use gaffer_core::protocol::{Message, ResponseBody};
-use gaffer_db::Database;
+use gaffer_db::{Database, NewPlayer};
 use gaffer_server::transport::stdio::handle_line_async;
 use serde_json::{Value, json};
 use sqlx::PgPool;
@@ -337,6 +337,141 @@ async fn bad_arguments_are_invalid_args(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(worlds, 0);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn every_club_starts_under_its_wage_ceiling(pool: PgPool) {
+    let token = login(&pool, "Memo", "caballo-verde-1").await;
+    let created = create_world(&pool, &token, "Techo salarial", 7).await;
+    let world_id = created["world_id"].as_str().expect("world_id").to_owned();
+
+    let over_ceiling: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM world.clubs club
+         WHERE club.world_id = $1
+           AND club.wage_budget_cents < (
+             SELECT COALESCE(SUM(contract.wage_cents), 0)
+             FROM world.contracts contract
+             WHERE contract.world_id = club.world_id
+               AND contract.club_id = club.id
+               AND contract.active
+           )",
+    )
+    .bind(&world_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(over_ceiling, 0, "a club starts above its wage ceiling");
+
+    // The ceiling also leaves the 25% headroom the normalization promises.
+    let under_headroom: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM world.clubs club
+         WHERE club.world_id = $1
+           AND club.wage_budget_cents * 100 < (
+             SELECT COALESCE(SUM(contract.wage_cents), 0) * 120
+             FROM world.contracts contract
+             WHERE contract.world_id = club.world_id
+               AND contract.club_id = club.id
+               AND contract.active
+           )",
+    )
+    .bind(&world_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(under_headroom, 0, "a club starts without wage headroom");
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn fresh_world_ai_market_returns_moves(pool: PgPool) {
+    let token = login(&pool, "Memo", "caballo-verde-1").await;
+    let created = create_world(&pool, &token, "Mercado con presupuesto", 7).await;
+    let world_id = created["world_id"].as_str().expect("world_id").to_owned();
+    let season_id = created["season_id"].as_str().expect("season_id").to_owned();
+
+    let body = result(
+        request(
+            &pool,
+            "world.ai_market",
+            json!({ "world_id": &world_id, "season_id": &season_id, "token": &token }),
+        )
+        .await,
+    );
+
+    let moves = body["moves"].as_array().expect("ai_market returns moves");
+    assert!(
+        !moves.is_empty(),
+        "a fresh world must allow AI moves, got {body:?}"
+    );
+
+    let transfers: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM world.transfers WHERE world_id = $1")
+            .bind(&world_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(transfers as usize, moves.len());
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn human_club_can_sign_a_free_agent_on_a_fresh_world(pool: PgPool) {
+    let token = login(&pool, "Memo", "caballo-verde-1").await;
+    let created = create_world(&pool, &token, "Fichaje de prueba", 7).await;
+    let world_id = created["world_id"].as_str().expect("world_id").to_owned();
+
+    let club_id: String =
+        sqlx::query_scalar("SELECT id FROM world.clubs WHERE world_id = $1 ORDER BY id LIMIT 1")
+            .bind(&world_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    let db = Database::from_pool(pool.clone());
+    let player_id = ulid::Ulid::new().to_string();
+    db.insert_player(
+        &world_id,
+        &NewPlayer {
+            id: player_id.clone(),
+            name: "Agente Libre".to_owned(),
+            birth_date: chrono::NaiveDate::from_ymd_opt(2026, 1, 1).unwrap(),
+            position: "forward".to_owned(),
+            ability: 60,
+            potential: 70,
+        },
+    )
+    .await
+    .unwrap();
+
+    let body = result(
+        request(
+            &pool,
+            "transfers.sign",
+            json!({
+                "world_id": &world_id,
+                "player_id": &player_id,
+                "to_club_id": &club_id,
+                "fee_cents": 0,
+                "wage_cents": 100_000,
+                "years": 2,
+                "token": &token,
+            }),
+        )
+        .await,
+    );
+
+    assert_eq!(body["contract"]["player_id"], json!(player_id));
+    assert_eq!(body["contract"]["club_id"], json!(club_id));
+    assert_eq!(body["contract"]["active"], json!(true));
+
+    let active_club: String = sqlx::query_scalar(
+        "SELECT club_id FROM world.contracts
+         WHERE world_id = $1 AND player_id = $2 AND active",
+    )
+    .bind(&world_id)
+    .bind(&player_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(active_club, club_id);
 }
 
 #[tokio::test]

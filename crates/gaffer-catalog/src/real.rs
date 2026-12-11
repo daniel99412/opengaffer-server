@@ -111,6 +111,10 @@ pub fn build_real_pack(sources: &RealSources, seed: u64) -> Result<DataPack, Cat
     let mut contracts = contracts;
     let mut ratings = ratings;
 
+    // Real-pack clubs only field senior teams; like the demo builder, derive
+    // the ceiling from the contracts that were actually estimated.
+    crate::budget::normalize_wage_budgets(&mut clubs, &teams, &contracts);
+
     nations.sort_by(|left, right| left.code.cmp(&right.code));
     competitions.sort_by(|left, right| left.slug.cmp(&right.slug));
     clubs.sort_by(|left, right| left.id.cmp(&right.id));
@@ -436,7 +440,8 @@ fn build_clubs(
             tier,
             reputation,
             transfer_budget: reputation_u64.pow(3) * 350,
-            wage_budget: reputation_u64.pow(2) * 55_000,
+            // Filled from the estimated contracts by the budget post-pass.
+            wage_budget: 0,
             source: Source::Open,
             confidence,
             provenance: Some(provenance(

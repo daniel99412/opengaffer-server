@@ -762,6 +762,11 @@ pub fn build_demo_pack(seed: u64) -> DataPack {
         ..
     } = builder;
 
+    // Budgets are an input, wages are generated. Deriving the ceiling from the
+    // finished senior squads keeps the pack playable without changing ids,
+    // names or row counts.
+    crate::budget::normalize_wage_budgets(&mut clubs, &teams, &contracts);
+
     // Every vector is appended in identifier order; sorting makes the ordering
     // contract explicit and protects against future generator changes.
     clubs.sort_by(|a, b| a.id.cmp(&b.id));
@@ -828,7 +833,8 @@ fn make_club(
         tier,
         reputation,
         transfer_budget: u64::from(reputation).pow(3) * 500,
-        wage_budget: u64::from(reputation).pow(2) * 80_000,
+        // Filled from the finished senior squad by the budget post-pass.
+        wage_budget: 0,
         source: Source::UserSupplied,
         confidence: Confidence::High,
         provenance: None,
