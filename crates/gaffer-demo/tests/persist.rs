@@ -4,7 +4,7 @@
 //! create test databases (the local `admin` superuser works).
 
 use gaffer_db::Database;
-use gaffer_demo::{ContractKind, DemoConfig, persist_season, run_career};
+use gaffer_demo::{ContractKind, DemoConfig, create_world, persist_season, run_career};
 use sqlx::PgPool;
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]
@@ -326,4 +326,266 @@ async fn persist_writes_a_two_season_career(pool: PgPool) {
             event.kind.label()
         );
     }
+}
+
+const FRESH_WORLD_A: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AB";
+const FRESH_WORLD_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AC";
+
+/// Reads the `(round, home name, away name)` schedule signature of a world.
+async fn schedule_signature(
+    database: &Database,
+    world_id: &str,
+    season_id: &str,
+) -> Vec<(i32, String, String)> {
+    let clubs: std::collections::HashMap<String, String> = database
+        .list_clubs(world_id)
+        .await
+        .expect("clubs load")
+        .into_iter()
+        .map(|club| (club.id, club.name))
+        .collect();
+    let mut signature: Vec<(i32, String, String)> = database
+        .list_fixtures(world_id, season_id)
+        .await
+        .expect("fixtures load")
+        .into_iter()
+        .map(|fixture| {
+            (
+                fixture.round,
+                clubs
+                    .get(&fixture.home_club_id)
+                    .cloned()
+                    .unwrap_or_default(),
+                clubs
+                    .get(&fixture.away_club_id)
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        })
+        .collect();
+    signature.sort();
+    signature
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn create_world_writes_an_unplayed_schedule(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let summary = create_world(
+        &database,
+        DemoConfig {
+            seed: 42,
+            clubs: 8,
+            seasons: 1,
+        },
+        None,
+    )
+    .await
+    .expect("world created");
+
+    assert_eq!(summary.world_id.len(), 26);
+    assert_eq!(summary.clubs, 8);
+    assert_eq!(summary.players, 8 * 20 + 28);
+    assert_eq!(summary.contracts, 8 * 20);
+    assert_eq!(summary.fixtures, 28);
+    assert_eq!(summary.seats, 8);
+
+    // The season exists, is scheduled and groups the whole round robin.
+    let season = database
+        .load_season(&summary.world_id, &summary.season_id)
+        .await
+        .expect("season loads")
+        .expect("season exists");
+    assert_eq!(season.name, "Apertura 2026");
+    assert_eq!(season.status, "scheduled");
+
+    let fixtures = database
+        .list_fixtures(&summary.world_id, &summary.season_id)
+        .await
+        .expect("fixtures load");
+    assert_eq!(fixtures.len(), 28);
+    assert!(
+        fixtures.iter().all(|fixture| fixture.status == "scheduled"),
+        "every fixture starts unplayed"
+    );
+    assert_eq!(
+        fixtures
+            .iter()
+            .map(|fixture| fixture.round)
+            .max()
+            .expect("fixtures exist"),
+        7,
+        "an eight-club single round robin has seven matchdays"
+    );
+
+    // Every pair of clubs meets exactly once.
+    let mut pairs: std::collections::HashSet<(String, String)> = std::collections::HashSet::new();
+    for fixture in &fixtures {
+        let pair = if fixture.home_club_id < fixture.away_club_id {
+            (fixture.home_club_id.clone(), fixture.away_club_id.clone())
+        } else {
+            (fixture.away_club_id.clone(), fixture.home_club_id.clone())
+        };
+        assert!(pairs.insert(pair), "duplicate pairing in the schedule");
+    }
+    assert_eq!(pairs.len(), 28);
+
+    // Nothing has been played: no results, no standings, all fixtures unplayed.
+    let unplayed = database
+        .list_unplayed_fixtures(&summary.world_id, &summary.season_id)
+        .await
+        .expect("unplayed fixtures load");
+    assert_eq!(unplayed.len(), 28);
+
+    let results: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM world.match_results WHERE world_id = $1")
+            .bind(&summary.world_id)
+            .fetch_one(&pool)
+            .await
+            .expect("result count runs");
+    assert_eq!(results, 0);
+
+    let standings = database
+        .list_standings(&summary.world_id, &summary.season_id)
+        .await
+        .expect("standings load");
+    assert!(standings.is_empty(), "a fresh world has no standing rows");
+
+    // Every generated player holds an active contract with their club.
+    let active_contracts: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM world.contracts WHERE world_id = $1 AND active")
+            .bind(&summary.world_id)
+            .fetch_one(&pool)
+            .await
+            .expect("contract count runs");
+    assert_eq!(active_contracts, 160);
+
+    // Every club has a legal XI available for the simulation engine.
+    let clubs = database
+        .list_clubs(&summary.world_id)
+        .await
+        .expect("clubs load");
+    assert_eq!(clubs.len(), 8);
+    for club in &clubs {
+        let players = database
+            .list_players(&summary.world_id, &club.id)
+            .await
+            .expect("squad loads");
+        assert!(
+            players.len() >= 11,
+            "club {} has only {} players",
+            club.name,
+            players.len()
+        );
+    }
+
+    // Every club has an unclaimed AI seat.
+    let seats = database
+        .list_seats(&summary.world_id)
+        .await
+        .expect("seats load");
+    assert_eq!(seats.len(), 8);
+    let club_ids: std::collections::HashSet<&String> = clubs.iter().map(|club| &club.id).collect();
+    assert!(
+        seats
+            .iter()
+            .all(|seat| seat.status == "ai" && seat.manager_session_id.is_none()),
+        "seats should start as unclaimed AI seats"
+    );
+    assert!(
+        seats.iter().all(|seat| club_ids.contains(&seat.club_id)),
+        "every club needs a seat"
+    );
+
+    let status: String = sqlx::query_scalar("SELECT status FROM control.worlds WHERE id = $1")
+        .bind(&summary.world_id)
+        .fetch_one(&pool)
+        .await
+        .expect("world row exists");
+    assert_eq!(status, "lobby");
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn create_world_twice_with_distinct_world_ids(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let config = DemoConfig {
+        seed: 42,
+        clubs: 8,
+        seasons: 1,
+    };
+
+    let first = create_world(&database, config, None)
+        .await
+        .expect("first world created");
+    let second = create_world(&database, config, None)
+        .await
+        .expect("second world created");
+
+    assert_ne!(first.world_id, second.world_id);
+    assert_ne!(first.season_id, second.season_id);
+
+    for summary in [&first, &second] {
+        let fixtures = database
+            .list_fixtures(&summary.world_id, &summary.season_id)
+            .await
+            .expect("fixtures load");
+        assert_eq!(fixtures.len(), 28);
+        assert_eq!(summary.seats, 8);
+    }
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn same_seed_produces_stable_world_content(pool: PgPool) {
+    let database = Database::from_pool(pool.clone());
+    let config = DemoConfig {
+        seed: 42,
+        clubs: 8,
+        seasons: 1,
+    };
+
+    let first = create_world(&database, config, Some(FRESH_WORLD_A.to_owned()))
+        .await
+        .expect("first world created");
+    let second = create_world(&database, config, Some(FRESH_WORLD_B.to_owned()))
+        .await
+        .expect("second world created");
+
+    let mut first_clubs: Vec<String> = database
+        .list_clubs(&first.world_id)
+        .await
+        .expect("clubs load")
+        .into_iter()
+        .map(|club| club.name)
+        .collect();
+    let mut second_clubs: Vec<String> = database
+        .list_clubs(&second.world_id)
+        .await
+        .expect("clubs load")
+        .into_iter()
+        .map(|club| club.name)
+        .collect();
+    first_clubs.sort();
+    second_clubs.sort();
+    assert_eq!(first_clubs, second_clubs, "same seed, same clubs");
+
+    let mut first_players: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM world.players WHERE world_id = $1 ORDER BY id")
+            .bind(&first.world_id)
+            .fetch_all(&pool)
+            .await
+            .expect("players load");
+    let mut second_players: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM world.players WHERE world_id = $1 ORDER BY id")
+            .bind(&second.world_id)
+            .fetch_all(&pool)
+            .await
+            .expect("players load");
+    first_players.sort();
+    second_players.sort();
+    assert_eq!(first_players, second_players, "same seed, same players");
+
+    assert_eq!(
+        schedule_signature(&database, &first.world_id, &first.season_id).await,
+        schedule_signature(&database, &second.world_id, &second.season_id).await,
+        "same seed, same round-robin pairings"
+    );
 }
