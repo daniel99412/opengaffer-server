@@ -402,6 +402,27 @@ async fn world_offseason(db: &Database, args: &Value) -> Result<Value, RequestEr
 
     tx.commit().await?;
 
+    crate::events::emit(
+        db,
+        world_id,
+        "season.closed",
+        json!({ "season_id": season_id, "next_season_id": &next_id }),
+    )
+    .await;
+    crate::events::emit(
+        db,
+        world_id,
+        "season.created",
+        json!({
+            "season_id": &next_id,
+            "name": &next_name,
+            "starts_on": next_starts,
+            "ends_on": next_ends,
+            "fixtures": next_fixtures.len(),
+        }),
+    )
+    .await;
+
     Ok(json!({
         "world_id": world_id,
         "season_id": season_id,

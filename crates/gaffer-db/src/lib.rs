@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 mod board;
+mod events;
 mod game;
 mod ledger;
 mod repo;
@@ -12,6 +13,9 @@ mod training;
 mod transfer;
 
 pub use board::{BoardHistoryEntry, BoardObjective, NewBoardObjective};
+pub use events::{
+    EVENT_CHANNEL, EVENTS_READ_LIMIT, GENESIS_HASH, WorldEvent, event_hash, event_id,
+};
 pub use game::{
     Club, ClubTactics, Contract, ContractChange, Fixture, LineupPlayer, MatchResult, NewClub,
     NewContract, NewFixture, NewMatchResult, NewPlayer, NewPlayerAvailability, NewSeason,

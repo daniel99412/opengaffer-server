@@ -231,6 +231,32 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
 
     apply_round_finances(db, world_id, season_id, &clubs, &outcomes).await?;
 
+    for round in &played_rounds {
+        // Keep the event payload small enough for pg_notify's 8000-byte limit:
+        // the goal line is enough to render a scoreboard.
+        let round_results: Vec<Value> = results
+            .iter()
+            .filter(|result| result.get("round").and_then(Value::as_i64) == Some(i64::from(*round)))
+            .map(|result| {
+                json!({
+                    "fixture_id": result.get("fixture_id"),
+                    "home_club_id": result.get("home_club_id"),
+                    "away_club_id": result.get("away_club_id"),
+                    "home_goals": result.get("home_goals"),
+                    "away_goals": result.get("away_goals"),
+                })
+            })
+            .collect();
+
+        crate::events::emit(
+            db,
+            world_id,
+            "round.played",
+            json!({ "round": round, "results": round_results }),
+        )
+        .await;
+    }
+
     Ok(json!({
         "world_id": world_id,
         "season_id": season_id,

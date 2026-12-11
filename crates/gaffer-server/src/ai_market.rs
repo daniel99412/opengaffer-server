@@ -172,6 +172,17 @@ async fn world_ai_market(db: &Database, args: &Value) -> Result<Value, RequestEr
         }));
     }
 
+    let moves_len = moves.len();
+    let clubs_changed = changed.len();
+
+    crate::events::emit(
+        db,
+        world_id,
+        "ai.market_ran",
+        json!({ "moves": moves_len, "clubs_changed": clubs_changed }),
+    )
+    .await;
+
     Ok(json!({
         "moves": moves,
         "clubs_changed": changed.len(),

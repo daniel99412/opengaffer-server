@@ -5,6 +5,7 @@ pub mod ai_contracts;
 pub mod ai_market;
 pub mod board;
 pub mod contracts;
+pub mod events;
 pub mod finances;
 pub mod market;
 pub mod offseason;

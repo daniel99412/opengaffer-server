@@ -232,10 +232,24 @@ async fn clubs_claim(db: &Database, args: &Value) -> Result<Value, RequestError>
         .claim_seat(&world.id, club_id, &session.id, expected_version)
         .await
     {
-        Ok(seat) => Ok(json!({
-            "world_id": world.id,
-            "seat": seat_value(&seat),
-        })),
+        Ok(seat) => {
+            crate::events::emit(
+                db,
+                &world.id,
+                "club.claimed",
+                json!({
+                    "club_id": &seat.club_id,
+                    "session_id": &session.id,
+                    "version": seat.version,
+                }),
+            )
+            .await;
+
+            Ok(json!({
+                "world_id": world.id,
+                "seat": seat_value(&seat),
+            }))
+        }
         Err(DbError::Conflict { .. }) => match load_seat(db, &world.id, club_id).await? {
             Some(seat) => Err(RequestError::conflict(
                 "seat is already claimed or changed",
@@ -270,7 +284,21 @@ async fn host_acquire(db: &Database, args: &Value) -> Result<Value, RequestError
         .acquire_lease(&world.id, &session.id, Duration::seconds(ttl))
         .await
     {
-        Ok(lease) => Ok(lease_value(&lease)),
+        Ok(lease) => {
+            crate::events::emit(
+                db,
+                &world.id,
+                "host.acquired",
+                json!({
+                    "owner_session_id": &lease.owner_session_id,
+                    "epoch": lease.epoch,
+                    "expires_at": lease.expires_at,
+                }),
+            )
+            .await;
+
+            Ok(lease_value(&lease))
+        }
         Err(DbError::Conflict { .. }) => Err(lease_error(db, &world.id).await?),
         Err(error) => Err(error.into()),
     }
@@ -322,7 +350,17 @@ async fn host_release(db: &Database, args: &Value) -> Result<Value, RequestError
     }
 
     match db.release_lease(&world.id, &session.id).await {
-        Ok(()) => Ok(json!({ "released": true })),
+        Ok(()) => {
+            crate::events::emit(
+                db,
+                &world.id,
+                "host.released",
+                json!({ "owner_session_id": &session.id }),
+            )
+            .await;
+
+            Ok(json!({ "released": true }))
+        }
         Err(DbError::Conflict { .. }) => Err(lease_error(db, &world.id).await?),
         Err(DbError::NotFound { .. }) => Err(RequestError::not_found(format!(
             "world lease not found: {}",

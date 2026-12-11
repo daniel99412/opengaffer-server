@@ -38,6 +38,7 @@ pub fn is_method(name: &str) -> bool {
         || crate::training::is_method(name)
         || crate::finances::is_method(name)
         || crate::board::is_method(name)
+        || crate::events::is_method(name)
 }
 
 /// An error produced while answering a request.
@@ -301,6 +302,10 @@ pub async fn handle(
 
     if crate::board::is_method(name) {
         return crate::board::handle(db, name, args).await;
+    }
+
+    if crate::events::is_method(name) {
+        return crate::events::handle(db, name, args).await;
     }
 
     match name {

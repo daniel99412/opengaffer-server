@@ -75,6 +75,21 @@ async fn transfers_sign(db: &Database, args: &Value) -> Result<Value, RequestErr
     )
     .await?;
 
+    crate::events::emit(
+        db,
+        world_id,
+        "transfer.signed",
+        json!({
+            "player_id": player_id,
+            "to_club_id": to_club_id,
+            "from_club_id": from_club_id,
+            "fee_cents": fee_cents,
+            "wage_cents": wage_cents,
+            "years": years,
+        }),
+    )
+    .await;
+
     Ok(json!({
         "transfer": transfer_value(&record.transfer),
         "buyer": budget_value(&record.buyer),
