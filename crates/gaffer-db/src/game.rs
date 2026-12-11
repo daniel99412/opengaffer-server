@@ -605,6 +605,22 @@ fn lineup_json(lineup: &[LineupPlayer]) -> Value {
     )
 }
 
+/// Duration in matches for a newly recorded injury, in `1..=4`.
+///
+/// The value is a pure function of the world, season, round and player, so a
+/// replay of the same round always yields the same recovery time and never
+/// depends on the wall clock.
+fn injury_duration(world_id: &str, season_id: &str, round: i32, player_id: &str) -> i16 {
+    let key = format!("{world_id}|{season_id}|{round}|{player_id}");
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in key.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+
+    i16::try_from(hash % 4).unwrap_or(0) + 1
+}
+
 impl Database {
     // ── clubs ──────────────────────────────────────────────────────────────
 
@@ -1584,6 +1600,114 @@ impl Database {
             .bind(&tally.player_id)
             .bind(matches)
             .bind(&reason)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Settles injuries for one completed round.
+    ///
+    /// Existing injuries at every club that played the round tick down by one
+    /// match (the player sat out), and rows that reach zero are deleted before
+    /// the round's new injuries land. New injuries are read from the stored
+    /// match reports and upserted by `(world_id, player_id, kind)`: an already
+    /// injured player gets `max(existing, new)` matches so a fresh knock never
+    /// shortens an ongoing recovery. The whole update runs in one transaction.
+    pub async fn apply_round_injuries(
+        &self,
+        world_id: &str,
+        season_id: &str,
+        playing_club_ids: &[String],
+        round: i32,
+    ) -> Result<(), DbError> {
+        let mut tx = self.pool().begin().await?;
+
+        // Serving an injury happens before new injuries land, so a player hurt
+        // in this round starts missing matches from the next one.
+        for club_id in playing_club_ids {
+            sqlx::query(
+                "DELETE FROM world.player_availability availability
+                 WHERE availability.world_id = $1
+                   AND availability.kind = 'injury'
+                   AND availability.matches_remaining = 1
+                   AND availability.player_id IN (
+                       SELECT contract.player_id
+                       FROM world.contracts contract
+                       WHERE contract.world_id = $1
+                         AND contract.club_id = $2
+                         AND contract.active
+                   )",
+            )
+            .bind(world_id)
+            .bind(club_id)
+            .execute(&mut *tx)
+            .await?;
+
+            sqlx::query(
+                "UPDATE world.player_availability availability
+                 SET matches_remaining = availability.matches_remaining - 1
+                 WHERE availability.world_id = $1
+                   AND availability.kind = 'injury'
+                   AND availability.matches_remaining > 1
+                   AND availability.player_id IN (
+                       SELECT contract.player_id
+                       FROM world.contracts contract
+                       WHERE contract.world_id = $1
+                         AND contract.club_id = $2
+                         AND contract.active
+                   )",
+            )
+            .bind(world_id)
+            .bind(club_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+
+        // Only the `injuries` array of this round's stored reports feeds the
+        // write, so the result stays a pure function of persisted data.
+        let injured: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT injury ->> 'player_id' AS player_id
+             FROM world.match_results result
+             JOIN world.fixtures fixture
+               ON fixture.world_id = result.world_id
+              AND fixture.id = result.fixture_id
+             CROSS JOIN LATERAL jsonb_array_elements(
+                 COALESCE(result.report_json -> 'injuries', '[]'::jsonb)
+             ) AS injury
+             WHERE result.world_id = $1
+               AND fixture.season_id = $2
+               AND fixture.\"round\" = $3
+             ORDER BY player_id",
+        )
+        .bind(world_id)
+        .bind(season_id)
+        .bind(round)
+        .fetch_all(&mut *tx)
+        .await?;
+
+        for player_id in injured {
+            let matches_remaining = injury_duration(world_id, season_id, round, &player_id);
+            let reason = format!("injury (round {round})");
+
+            sqlx::query(
+                "INSERT INTO world.player_availability
+                 (world_id, id, player_id, kind, reason, matches_remaining)
+                 VALUES ($1, $2, $3, 'injury', $4, $5)
+                 ON CONFLICT (world_id, player_id, kind) DO UPDATE
+                 SET matches_remaining = GREATEST(
+                         world.player_availability.matches_remaining,
+                         EXCLUDED.matches_remaining
+                     ),
+                     reason = EXCLUDED.reason",
+            )
+            .bind(world_id)
+            .bind(ulid::Ulid::new().to_string())
+            .bind(&player_id)
+            .bind(&reason)
+            .bind(matches_remaining)
             .execute(&mut *tx)
             .await?;
         }

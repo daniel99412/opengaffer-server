@@ -364,7 +364,14 @@ async fn red_card_bans_for_the_next_round_and_clears_after_it(pool: PgPool) {
         .await
         .unwrap();
     assert!(snapshot.players.iter().any(|player| player.id == banned));
-    assert_eq!(snapshot.players.len(), SQUAD);
+
+    // A simulated injury from an earlier round may legitimately keep another
+    // player out; this test only proves the ban itself expired.
+    let injured = db
+        .list_unavailable_players(WORLD, &club_id(0))
+        .await
+        .unwrap();
+    assert_eq!(snapshot.players.len(), SQUAD - injured.len());
 }
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]
