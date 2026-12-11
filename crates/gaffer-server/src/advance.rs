@@ -6,9 +6,12 @@
 //! rounds is simulated with `gaffer-sim`, its result is persisted and the
 //! season standings are rebuilt from every recorded result.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use gaffer_db::{Club, Database, Fixture, LineupPlayer, NewMatchResult, NewStanding, Player};
+use gaffer_db::{
+    BudgetDelta, Club, Database, Fixture, LineupPlayer, NewLedgerEntry, NewMatchResult,
+    NewStanding, Player, ledger_entry_id,
+};
 use gaffer_sim::{MatchInput, PlayerSnapshot, Position, TeamSnapshot, simulate};
 use serde_json::{Value, json};
 
@@ -26,6 +29,27 @@ const MIN_SQUAD: usize = 11;
 /// First round reserved for knockout (Liguilla) fixtures, which do not count
 /// toward the league table. League matchdays use rounds `< 100`.
 const KNOCKOUT_ROUND_START: i32 = 100;
+
+/// Base matchday gate per fixture, in cents. Calibrated so one round of gates
+/// is in the same order of magnitude as one round of wages: at reputation 60 it
+/// contributes 1.5 billion cents before the reputation bonus.
+const GATE_BASE_CENTS: i64 = 1_500_000_000;
+
+/// Extra gate per point of the home club's reputation, in cents. At reputation
+/// 60 this adds 2.4 billion cents, so the full gate is 3.9 billion cents.
+const GATE_PER_REPUTATION_CENTS: i64 = 40_000_000;
+
+/// Share of the gate the away club receives, in percent. It is deliberately a
+/// minority so the home club always earns more than its visitor.
+const AWAY_GATE_PERCENT: i64 = 35;
+
+/// Home result multipliers, in percent of the gate: win, draw and loss.
+const HOME_WIN_PERCENT: i64 = 140;
+const HOME_DRAW_PERCENT: i64 = 115;
+const HOME_LOSS_PERCENT: i64 = 100;
+
+/// Matchday count assumed when a season has no fixtures to derive it from.
+const FALLBACK_ROUNDS: i64 = 38;
 
 /// Returns whether `name` is a playable-world request method.
 pub fn is_method(name: &str) -> bool {
@@ -99,6 +123,7 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
     }
 
     let mut results = Vec::with_capacity(selected.len());
+    let mut outcomes = Vec::with_capacity(selected.len());
     for fixture in &selected {
         let home = snapshots
             .get(&fixture.home_club_id)
@@ -147,9 +172,20 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
             "away_scorers": &report.away_scorers,
             "digest": &report.trace_hash,
         }));
+
+        outcomes.push(MatchOutcome {
+            fixture_id: fixture.id.clone(),
+            round: fixture.round,
+            home_club_id: fixture.home_club_id.clone(),
+            away_club_id: fixture.away_club_id.clone(),
+            home_goals: i64::from(report.home_goals),
+            away_goals: i64::from(report.away_goals),
+        });
     }
 
     let standings = recompute_standings(db, world_id, season_id, &clubs).await?;
+
+    apply_round_finances(db, world_id, season_id, &clubs, &outcomes).await?;
 
     Ok(json!({
         "world_id": world_id,
@@ -158,6 +194,172 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
         "results": results,
         "standings": standings,
     }))
+}
+
+/// One played fixture, kept after the result is written so the round's money
+/// can be settled from the same data.
+#[derive(Debug, Clone)]
+struct MatchOutcome {
+    fixture_id: String,
+    round: i32,
+    home_club_id: String,
+    away_club_id: String,
+    home_goals: i64,
+    away_goals: i64,
+}
+
+/// Writes a round's matchday income and wage expense to the ledger and applies
+/// the net to every playing club's transfer budget.
+///
+/// Money model (all amounts in cents):
+///
+/// * **Matchday.** Every fixture pays a gate derived from the home club's
+///   reputation: `gate = GATE_BASE_CENTS + reputation * GATE_PER_REPUTATION_CENTS`.
+///   The home club earns `gate * home_result_percent / 100`, where a win pays
+///   140%, a draw 115% and a loss 100%. The away club earns a flat
+///   `gate * 35 / 100`, so the host always out-earns its visitor. One gate row is
+///   written per club per fixture.
+/// * **Wages.** Every club that played a round pays
+///   `annual_wage_total / round_count` for that round, where
+///   `annual_wage_total` is the sum of its active contracts' `wage_cents` and
+///   `round_count` is the number of distinct league rounds in the season (or 38
+///   when the season has no fixtures). One row is written per club per round.
+///
+/// The net (income minus wages) is applied to `budget_cents`, which is allowed
+/// to go negative. Ledger rows and budget deltas land in one transaction, and
+/// the entry ids derive from world/fixture/club/kind/content so replays are
+/// stable and never depend on the wall clock.
+async fn apply_round_finances(
+    db: &Database,
+    world_id: &str,
+    season_id: &str,
+    clubs: &HashMap<String, Club>,
+    outcomes: &[MatchOutcome],
+) -> Result<(), RequestError> {
+    if outcomes.is_empty() {
+        return Ok(());
+    }
+
+    let round_count = match db.season_round_count(world_id, season_id).await? {
+        0 => FALLBACK_ROUNDS,
+        rounds => rounds,
+    };
+
+    let mut entries = Vec::new();
+    let mut net: BTreeMap<String, i64> = BTreeMap::new();
+    let mut played: BTreeMap<i32, BTreeSet<String>> = BTreeMap::new();
+
+    for outcome in outcomes {
+        let home_name = clubs
+            .get(&outcome.home_club_id)
+            .map_or(outcome.home_club_id.as_str(), |club| club.name.as_str());
+        let away_name = clubs
+            .get(&outcome.away_club_id)
+            .map_or(outcome.away_club_id.as_str(), |club| club.name.as_str());
+        let home_reputation = i64::from(
+            clubs
+                .get(&outcome.home_club_id)
+                .map_or(0, |club| club.reputation),
+        );
+
+        let gate = GATE_BASE_CENTS
+            .saturating_add(home_reputation.saturating_mul(GATE_PER_REPUTATION_CENTS));
+        let home_percent = match outcome.home_goals.cmp(&outcome.away_goals) {
+            std::cmp::Ordering::Greater => HOME_WIN_PERCENT,
+            std::cmp::Ordering::Equal => HOME_DRAW_PERCENT,
+            std::cmp::Ordering::Less => HOME_LOSS_PERCENT,
+        };
+        let home_income = gate.saturating_mul(home_percent) / 100;
+        let away_income = gate.saturating_mul(AWAY_GATE_PERCENT) / 100;
+
+        entries.push(NewLedgerEntry {
+            id: ledger_entry_id(&format!(
+                "matchday|{world_id}|{season_id}|{}|{}|{home_income}",
+                outcome.fixture_id, outcome.home_club_id
+            )),
+            club_id: outcome.home_club_id.clone(),
+            season_id: season_id.to_owned(),
+            entry_kind: "matchday".to_owned(),
+            amount_cents: home_income,
+            fixture_id: Some(outcome.fixture_id.clone()),
+            description: format!(
+                "Matchday gate (round {}): {} vs {}",
+                outcome.round, home_name, away_name
+            ),
+        });
+        entries.push(NewLedgerEntry {
+            id: ledger_entry_id(&format!(
+                "matchday|{world_id}|{season_id}|{}|{}|{away_income}",
+                outcome.fixture_id, outcome.away_club_id
+            )),
+            club_id: outcome.away_club_id.clone(),
+            season_id: season_id.to_owned(),
+            entry_kind: "matchday".to_owned(),
+            amount_cents: away_income,
+            fixture_id: Some(outcome.fixture_id.clone()),
+            description: format!("Away gate (round {}): at {}", outcome.round, home_name),
+        });
+
+        add_net(&mut net, &outcome.home_club_id, home_income);
+        add_net(&mut net, &outcome.away_club_id, away_income);
+
+        played
+            .entry(outcome.round)
+            .or_default()
+            .insert(outcome.home_club_id.clone());
+        played
+            .entry(outcome.round)
+            .or_default()
+            .insert(outcome.away_club_id.clone());
+    }
+
+    let mut annual_wages: HashMap<String, i64> = HashMap::new();
+    for (round, club_ids) in &played {
+        for club_id in club_ids {
+            let annual = match annual_wages.get(club_id.as_str()) {
+                Some(annual) => *annual,
+                None => {
+                    let annual = db.annual_wage_total(world_id, club_id).await?;
+                    annual_wages.insert(club_id.clone(), annual);
+                    annual
+                }
+            };
+            let expense = annual / round_count;
+
+            entries.push(NewLedgerEntry {
+                id: ledger_entry_id(&format!(
+                    "wages|{world_id}|{season_id}|{round}|{club_id}|{expense}"
+                )),
+                club_id: club_id.clone(),
+                season_id: season_id.to_owned(),
+                entry_kind: "wages".to_owned(),
+                amount_cents: -expense,
+                fixture_id: None,
+                description: format!("Wages (round {round})"),
+            });
+
+            add_net(&mut net, club_id, -expense);
+        }
+    }
+
+    let deltas: Vec<BudgetDelta> = net
+        .into_iter()
+        .map(|(club_id, amount_cents)| BudgetDelta {
+            club_id,
+            amount_cents,
+        })
+        .collect();
+
+    db.apply_ledger_and_budgets(world_id, &entries, &deltas)
+        .await?;
+
+    Ok(())
+}
+
+/// Adds `amount` to a club's running net, saturating instead of wrapping.
+fn add_net(net: &mut BTreeMap<String, i64>, club_id: &str, amount: i64) {
+    let total = net.entry(club_id.to_owned()).or_default();
+    *total = total.saturating_add(amount);
 }
 
 /// Picks the fixtures of the first `rounds` distinct unplayed matchdays.

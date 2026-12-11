@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
 mod game;
+mod ledger;
 mod repo;
 mod session;
 mod training;
@@ -15,6 +16,7 @@ pub use game::{
     NewSeasonBracket, NewStanding, NewTransfer, Player, PlayerAvailability, Season, SeasonBracket,
     SeasonResult, Standing, Transfer, UnavailablePlayer,
 };
+pub use ledger::{BudgetDelta, LedgerEntry, LedgerTotal, NewLedgerEntry, ledger_entry_id};
 pub use repo::{
     CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
     World, WorldRuleSet,
@@ -138,7 +140,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 25);
+        assert_eq!(tables, 26);
     }
 
     #[sqlx::test(migrations = "./migrations")]

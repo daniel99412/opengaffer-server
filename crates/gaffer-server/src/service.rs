@@ -33,6 +33,7 @@ pub fn is_method(name: &str) -> bool {
         || crate::ai_market::is_method(name)
         || crate::ai_contracts::is_method(name)
         || crate::training::is_method(name)
+        || crate::finances::is_method(name)
 }
 
 /// An error produced while answering a request.
@@ -284,6 +285,10 @@ pub async fn handle(
 
     if crate::training::is_method(name) {
         return crate::training::handle(db, name, args).await;
+    }
+
+    if crate::finances::is_method(name) {
+        return crate::finances::handle(db, name, args).await;
     }
 
     match name {
