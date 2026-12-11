@@ -105,6 +105,7 @@ dependencies = [
  "iana-time-zone",
  "js-sys",
  "num-traits",
+ "serde",
  "wasm-bindgen",
  "windows-link",
 ]
@@ -411,8 +412,12 @@ dependencies = [
 name = "gaffer-server"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "gaffer-core",
+ "gaffer-db",
  "serde_json",
+ "sqlx",
+ "tokio",
  "ulid",
 ]
 
