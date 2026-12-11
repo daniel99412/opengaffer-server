@@ -26,7 +26,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use chrono::{Datelike, NaiveDate};
-use gaffer_db::{Club, Contract, Database, Fixture, Player, SeasonResult};
+use gaffer_db::{
+    Club, Contract, Database, Fixture, NewLedgerEntry, Player, SeasonResult, ledger_entry_id,
+};
 use gaffer_rules::{Legs, TeamId, round_robin};
 use serde_json::{Value, json};
 use ulid::Ulid;
@@ -312,6 +314,39 @@ async fn world_offseason(db: &Database, args: &Value) -> Result<Value, RequestEr
         .bind(finance.wage_budget_cents)
         .execute(&mut *tx)
         .await?;
+
+        // Record the prize as a ledger row for the season that earned it. The
+        // budget update above already includes it; the row explains the move.
+        if finance.prize_cents > 0 {
+            let entry = NewLedgerEntry {
+                id: ledger_entry_id(&format!(
+                    "prize|{world_id}|{season_id}|{}|{}",
+                    finance.club_id, finance.prize_cents
+                )),
+                club_id: finance.club_id.clone(),
+                season_id: season_id.to_owned(),
+                entry_kind: "prize".to_owned(),
+                amount_cents: finance.prize_cents,
+                fixture_id: None,
+                description: format!("Prize money for position {}", finance.position),
+            };
+            sqlx::query(
+                "INSERT INTO world.club_ledger
+                 (world_id, id, club_id, season_id, entry_kind, amount_cents,
+                  fixture_id, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(world_id)
+            .bind(&entry.id)
+            .bind(&entry.club_id)
+            .bind(&entry.season_id)
+            .bind(&entry.entry_kind)
+            .bind(entry.amount_cents)
+            .bind(entry.fixture_id.as_deref())
+            .bind(&entry.description)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
 
     sqlx::query(

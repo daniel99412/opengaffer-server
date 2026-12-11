@@ -7,7 +7,9 @@
 //! apart.
 
 use chrono::{Duration, Utc};
-use gaffer_db::{Club, Contract, Database, Player, Season, SigningRecord};
+use gaffer_db::{
+    Club, Contract, Database, NewLedgerEntry, Player, Season, SigningRecord, ledger_entry_id,
+};
 
 use crate::service::RequestError;
 
@@ -94,9 +96,67 @@ pub(crate) async fn sign_player(
         expires_on,
     };
 
-    db.record_signing(request.world_id, &signing)
+    let ledger = transfer_ledger(request, &player, from_club.as_ref());
+
+    db.record_signing_with_ledger(request.world_id, &signing, &ledger)
         .await
         .map_err(Into::into)
+}
+
+/// Builds the `transfer` ledger rows for a signing.
+///
+/// A paid move debits the buyer and credits the seller with the same fee, so
+/// the two rows always net to zero for the league. Free-agent moves (fee 0)
+/// move no cash and leave no ledger row; the budget update remains the
+/// authoritative change either way.
+///
+/// Entry ids derive from the world, season, player, both clubs, the fee and the
+/// side, so the same move always yields the same ids instead of depending on
+/// the generated transfer ULID.
+fn transfer_ledger(
+    request: &SigningRequest<'_>,
+    player: &Player,
+    seller: Option<&Club>,
+) -> Vec<NewLedgerEntry> {
+    if request.fee_cents <= 0 {
+        return Vec::new();
+    }
+
+    let seller_id = seller.map_or("", |club| club.id.as_str());
+    let base = format!(
+        "transfer|{}|{}|{}|{}|{}|{}",
+        request.world_id,
+        request.season_id,
+        request.player_id,
+        request.to_club_id,
+        seller_id,
+        request.fee_cents
+    );
+
+    let mut entries = Vec::with_capacity(2);
+    entries.push(NewLedgerEntry {
+        id: ledger_entry_id(&format!("{base}|buyer")),
+        club_id: request.to_club_id.to_owned(),
+        season_id: request.season_id.to_owned(),
+        entry_kind: "transfer".to_owned(),
+        amount_cents: -request.fee_cents,
+        fixture_id: None,
+        description: format!("Signed {}", player.name),
+    });
+
+    if let Some(seller) = seller {
+        entries.push(NewLedgerEntry {
+            id: ledger_entry_id(&format!("{base}|seller")),
+            club_id: seller.id.clone(),
+            season_id: request.season_id.to_owned(),
+            entry_kind: "transfer".to_owned(),
+            amount_cents: request.fee_cents,
+            fixture_id: None,
+            description: format!("Sold {}", player.name),
+        });
+    }
+
+    entries
 }
 
 /// Resolves the selling club from the declared `from_club_id` and the player's

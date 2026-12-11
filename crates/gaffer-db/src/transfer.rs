@@ -6,7 +6,7 @@
 
 use chrono::NaiveDate;
 
-use crate::{Club, Contract, Database, DbError, Transfer};
+use crate::{Club, Contract, Database, DbError, NewLedgerEntry, Transfer};
 
 /// Input for [`Database::record_signing`].
 ///
@@ -81,6 +81,20 @@ impl Database {
         &self,
         world_id: &str,
         new: &NewSigning,
+    ) -> Result<SigningRecord, DbError> {
+        self.record_signing_with_ledger(world_id, new, &[]).await
+    }
+
+    /// Persists a signing and its ledger rows atomically.
+    ///
+    /// Behaves exactly like [`Database::record_signing`], and additionally
+    /// inserts `ledger` inside the same transaction. The budget movement stays
+    /// authoritative: the ledger rows are the explanation, not a second charge.
+    pub async fn record_signing_with_ledger(
+        &self,
+        world_id: &str,
+        new: &NewSigning,
+        ledger: &[NewLedgerEntry],
     ) -> Result<SigningRecord, DbError> {
         let mut tx = self.pool().begin().await?;
 
@@ -172,6 +186,25 @@ impl Database {
             }
             None => None,
         };
+
+        for entry in ledger {
+            sqlx::query(
+                "INSERT INTO world.club_ledger
+                 (world_id, id, club_id, season_id, entry_kind, amount_cents,
+                  fixture_id, description)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(world_id)
+            .bind(&entry.id)
+            .bind(&entry.club_id)
+            .bind(&entry.season_id)
+            .bind(&entry.entry_kind)
+            .bind(entry.amount_cents)
+            .bind(entry.fixture_id.as_deref())
+            .bind(&entry.description)
+            .execute(&mut *tx)
+            .await?;
+        }
 
         tx.commit().await?;
 
@@ -303,16 +336,16 @@ mod tests {
 
     #[sqlx::test(migrations = "./migrations")]
     async fn record_signing_rolls_back_on_constraint_failure(pool: PgPool) {
-        // Zero budget makes the buyer UPDATE violate `budget_cents >= 0` after
-        // the transfer and contract inserts have already run.
-        seed(&pool, 0).await;
+        // The budget check is gone (budgets may go negative), so force the
+        // failure on the contract INSERT: reusing an existing contract id
+        // violates the primary key after the transfer row was already written.
+        seed(&pool, 1_000_000).await;
         let db = Database::from_pool(pool.clone());
 
-        assert!(
-            db.record_signing(WORLD, &signing(100, Some(SELLER.to_owned())))
-                .await
-                .is_err()
-        );
+        let mut bad = signing(100, Some(SELLER.to_owned()));
+        bad.contract_id = CONTRACT.to_owned();
+
+        assert!(db.record_signing(WORLD, &bad).await.is_err());
 
         let transfers: i64 =
             sqlx::query_scalar("SELECT count(*) FROM world.transfers WHERE world_id = $1")
@@ -332,14 +365,14 @@ mod tests {
         .unwrap();
         assert!(old_active, "old contract must stay active after rollback");
 
-        let new_contracts: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM world.contracts WHERE world_id = $1 AND id = $2",
+        let buyer_budget: i64 = sqlx::query_scalar(
+            "SELECT budget_cents FROM world.clubs WHERE world_id = $1 AND id = $2",
         )
         .bind(WORLD)
-        .bind("01JB7Y6Q3M8ZC4R5T9V2K1X0G9")
+        .bind(BUYER)
         .fetch_one(&pool)
         .await
         .unwrap();
-        assert_eq!(new_contracts, 0, "new contract insert must roll back");
+        assert_eq!(buyer_budget, 1_000_000, "budget must be unchanged");
     }
 }
