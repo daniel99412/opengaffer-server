@@ -24,6 +24,7 @@ pub fn is_method(name: &str) -> bool {
     METHODS.contains(&name)
         || crate::session::is_method(name)
         || crate::advance::is_method(name)
+        || crate::offseason::is_method(name)
         || crate::transfers::is_method(name)
         || crate::ai_market::is_method(name)
 }
@@ -57,6 +58,8 @@ pub enum RequestError {
     },
     /// The season has no fixtures left to play.
     SeasonComplete(String),
+    /// The season still has fixtures without a result.
+    SeasonNotFinished(String),
     /// The session is not allowed to act for the requested club.
     NotYourClub(String),
     /// The session neither owns the club seat nor a live host lease.
@@ -87,6 +90,7 @@ impl RequestError {
             Self::InviteExhausted(_) => "invite_exhausted",
             Self::LeaseHeld { .. } => "lease_held",
             Self::SeasonComplete(_) => "season_complete",
+            Self::SeasonNotFinished(_) => "season_not_finished",
             Self::NotYourClub(_) => "not_your_club",
             Self::LeaseRequired(_) => "lease_required",
             Self::BudgetExceeded(_) => "budget_exceeded",
@@ -107,6 +111,7 @@ impl RequestError {
             | Self::InviteExpired(message)
             | Self::InviteExhausted(message)
             | Self::SeasonComplete(message)
+            | Self::SeasonNotFinished(message)
             | Self::NotYourClub(message)
             | Self::LeaseRequired(message)
             | Self::BudgetExceeded(message)
@@ -163,6 +168,10 @@ impl RequestError {
 
     pub(crate) fn season_complete(message: impl Into<String>) -> Self {
         Self::SeasonComplete(message.into())
+    }
+
+    pub(crate) fn season_not_finished(message: impl Into<String>) -> Self {
+        Self::SeasonNotFinished(message.into())
     }
 
     pub(crate) fn not_your_club(message: impl Into<String>) -> Self {
@@ -225,6 +234,10 @@ pub async fn handle(
 
     if crate::advance::is_method(name) {
         return crate::advance::handle(db, name, args).await;
+    }
+
+    if crate::offseason::is_method(name) {
+        return crate::offseason::handle(db, name, args).await;
     }
 
     if crate::transfers::is_method(name) {

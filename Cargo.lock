@@ -437,6 +437,7 @@ dependencies = [
  "chrono",
  "gaffer-core",
  "gaffer-db",
+ "gaffer-rules",
  "gaffer-sim",
  "hex",
  "serde_json",
