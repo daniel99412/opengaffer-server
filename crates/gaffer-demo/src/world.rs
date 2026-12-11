@@ -187,29 +187,44 @@ pub(crate) struct Player {
     pub(crate) name: String,
     pub(crate) position: Position,
     pub(crate) ability: u8,
+    pub(crate) potential: u8,
+    pub(crate) age: u8,
     pub(crate) wage: i64,
     pub(crate) contract_years: u8,
     pub(crate) club: Option<usize>,
     pub(crate) injured: u8,
     pub(crate) suspended: u8,
+    pub(crate) minutes: u32,
 }
 
-/// A club with a transfer budget and wage ceiling.
+/// A club with a transfer budget, wage ceiling and board expectations.
 pub(crate) struct Club {
     pub(crate) id: String,
     pub(crate) name: String,
     pub(crate) budget: i64,
     pub(crate) wage_budget: i64,
     pub(crate) squad: Vec<usize>,
+    pub(crate) target_position: usize,
+    pub(crate) confidence: i16,
 }
 
-/// The whole in-memory world: clubs, players and the market flag.
+/// The whole in-memory world: clubs, players and the market flags.
 pub(crate) struct World {
     pub(crate) clubs: Vec<Club>,
     pub(crate) players: Vec<Player>,
     pub(crate) listed: Vec<bool>,
     pub(crate) transferred: Vec<bool>,
     pub(crate) index_by_id: HashMap<String, usize>,
+    used_names: HashSet<String>,
+}
+
+/// Constructor data for a generated player.
+struct PlayerSeed {
+    position: Position,
+    ability: u8,
+    potential: u8,
+    age: u8,
+    club: Option<usize>,
 }
 
 impl World {
@@ -226,13 +241,19 @@ impl World {
             for position in SQUAD_TEMPLATE {
                 let player_index = players.len();
                 let ability = (i64::from(base) + rng.range(-12, 12)).clamp(45, 90) as u8;
+                let age = rng.range(18, 34) as u8;
+                let potential = potential_for(&mut rng, ability, age);
                 players.push(make_player(
                     &mut rng,
                     &mut used_names,
                     player_index,
-                    position,
-                    ability,
-                    Some(index),
+                    PlayerSeed {
+                        position,
+                        ability,
+                        potential,
+                        age,
+                        club: Some(index),
+                    },
                 ));
                 squad.push(player_index);
             }
@@ -247,19 +268,27 @@ impl World {
                 budget,
                 wage_budget,
                 squad,
+                target_position: index + 1,
+                confidence: 50,
             });
         }
 
         for position in FREE_AGENT_TEMPLATE {
             let player_index = players.len();
             let ability = rng.range(50, 88) as u8;
+            let age = rng.range(18, 33) as u8;
+            let potential = potential_for(&mut rng, ability, age);
             players.push(make_player(
                 &mut rng,
                 &mut used_names,
                 player_index,
-                position,
-                ability,
-                None,
+                PlayerSeed {
+                    position,
+                    ability,
+                    potential,
+                    age,
+                    club: None,
+                },
             ));
         }
 
@@ -286,12 +315,28 @@ impl World {
 
         let transferred = vec![false; players.len()];
 
+        // Board targets follow the initial sporting hierarchy: the strongest
+        // squad is expected to win the league, the weakest to finish last.
+        let mut ranked: Vec<usize> = (0..clubs.len()).collect();
+        let averages: Vec<i64> = (0..clubs.len())
+            .map(|club| average_ability(&clubs[club].squad, &players))
+            .collect();
+        ranked.sort_by(|&left, &right| {
+            averages[right]
+                .cmp(&averages[left])
+                .then_with(|| left.cmp(&right))
+        });
+        for (rank, &club) in ranked.iter().enumerate() {
+            clubs[club].target_position = rank + 1;
+        }
+
         Self {
             clubs,
             players,
             listed,
             transferred,
             index_by_id,
+            used_names,
         }
     }
 
@@ -304,6 +349,11 @@ impl World {
             .sum()
     }
 
+    /// Average ability of a club's squad, in whole points.
+    pub(crate) fn squad_average(&self, club: usize) -> i64 {
+        average_ability(&self.clubs[club].squad, &self.players)
+    }
+
     /// Number of players at a position for a club.
     pub(crate) fn position_count(&self, club: usize, position: Position) -> usize {
         self.clubs[club]
@@ -311,6 +361,16 @@ impl World {
             .iter()
             .filter(|&&player| self.players[player].position == position)
             .count()
+    }
+
+    /// Position group with the lowest headcount, ignoring goalkeepers.
+    pub(crate) fn weakest_outfield_position(&self, club: usize) -> Position {
+        const OUT_FIELD: [Position; 3] =
+            [Position::Defender, Position::Midfielder, Position::Forward];
+        OUT_FIELD
+            .into_iter()
+            .min_by_key(|&position| self.position_count(club, position))
+            .unwrap_or(Position::Forward)
     }
 
     /// Finds a club index by team id.
@@ -375,9 +435,15 @@ impl World {
     }
 
     /// Ages every injury and suspension on a club by one match.
+    ///
+    /// Available players also bank 90 minutes, which the offseason uses to
+    /// weight development toward players who actually featured.
     pub(crate) fn tick_availability(&mut self, club: usize) {
         for &player in &self.clubs[club].squad {
             let player = &mut self.players[player];
+            if player.injured == 0 && player.suspended == 0 {
+                player.minutes = player.minutes.saturating_add(90);
+            }
             player.injured = player.injured.saturating_sub(1);
             player.suspended = player.suspended.saturating_sub(1);
         }
@@ -417,32 +483,216 @@ impl World {
             }
         }
     }
+
+    /// Clears the per-season market flags and lists each club's weakest pair.
+    pub(crate) fn begin_window(&mut self) {
+        let mut listed = vec![false; self.players.len()];
+        for club in 0..self.clubs.len() {
+            let mut weakest: Vec<usize> = self.clubs[club].squad.clone();
+            weakest.sort_by(|&left, &right| {
+                self.players[left]
+                    .ability
+                    .cmp(&self.players[right].ability)
+                    .then_with(|| left.cmp(&right))
+            });
+            for &player in weakest.iter().take(2) {
+                listed[player] = true;
+            }
+        }
+        self.listed = listed;
+        self.transferred = vec![false; self.players.len()];
+    }
+
+    /// Tops the free-agent pool back up so every window has candidates.
+    pub(crate) fn refill_free_agents(&mut self, seed: u64, season: usize) {
+        let target = (self.clubs.len() * 2).max(18);
+        let mut pool = self
+            .players
+            .iter()
+            .filter(|player| player.club.is_none())
+            .count();
+        if pool >= target {
+            return;
+        }
+        let mut rng = Rng::from_seed(mix_seed(seed, 0xFA00_0000 + season as u64));
+        let mut slot = 0usize;
+        while pool < target {
+            let position = FREE_AGENT_TEMPLATE[slot % FREE_AGENT_TEMPLATE.len()];
+            slot += 1;
+            self.add_free_agent(&mut rng, position);
+            pool += 1;
+        }
+    }
+
+    /// Adds one free agent at a position and returns its index.
+    pub(crate) fn add_free_agent(&mut self, rng: &mut Rng, position: Position) -> usize {
+        let index = self.players.len();
+        let ability = rng.range(45, 82) as u8;
+        let age = rng.range(18, 33) as u8;
+        let potential = potential_for(rng, ability, age);
+        let player = make_player(
+            rng,
+            &mut self.used_names,
+            index,
+            PlayerSeed {
+                position,
+                ability,
+                potential,
+                age,
+                club: None,
+            },
+        );
+        self.index_by_id.insert(player.id.clone(), index);
+        self.players.push(player);
+        self.listed.push(false);
+        self.transferred.push(false);
+        index
+    }
+
+    /// Adds `count` academy players to a club and returns their indices.
+    pub(crate) fn add_youth(&mut self, rng: &mut Rng, club: usize, count: usize) -> Vec<usize> {
+        let need_goalkeeper = self.position_count(club, Position::Goalkeeper) < 3;
+        const OUT_FIELD: [Position; 3] =
+            [Position::Defender, Position::Midfielder, Position::Forward];
+        let mut added = Vec::with_capacity(count);
+        for slot in 0..count {
+            let position = if slot == 0 && need_goalkeeper {
+                Position::Goalkeeper
+            } else {
+                OUT_FIELD[(slot + club) % OUT_FIELD.len()]
+            };
+            let index = self.players.len();
+            let ability = rng.range(34, 48) as u8;
+            let age = rng.range(16, 18) as u8;
+            let potential = (rng.range(72, 94) as u8).max(ability + 10).min(100);
+            let player = make_player(
+                rng,
+                &mut self.used_names,
+                index,
+                PlayerSeed {
+                    position,
+                    ability,
+                    potential,
+                    age,
+                    club: Some(club),
+                },
+            );
+            self.clubs[club].squad.push(index);
+            self.index_by_id.insert(player.id.clone(), index);
+            self.players.push(player);
+            added.push(index);
+        }
+        self.listed.resize(self.players.len(), false);
+        self.transferred.resize(self.players.len(), false);
+        added
+    }
+
+    /// Releases a player, removing them from the squad and making them a free agent.
+    pub(crate) fn release_player(&mut self, club: usize, player: usize) {
+        self.clubs[club].squad.retain(|&member| member != player);
+        let player = &mut self.players[player];
+        player.club = None;
+        player.contract_years = 0;
+    }
+
+    /// Extends a contract for a number of years, bumping the wage if needed.
+    pub(crate) fn renew_player(&mut self, player: usize, years: u8) {
+        let player = &mut self.players[player];
+        player.contract_years = years;
+        player.wage = (player.wage * 11 / 10).max(wage_for(player.ability));
+    }
+
+    /// Signs a free agent for a club.
+    pub(crate) fn sign_free_agent(&mut self, club: usize, player: usize, years: u8) {
+        self.clubs[club].squad.push(player);
+        let player = &mut self.players[player];
+        player.club = Some(club);
+        player.contract_years = years;
+        player.wage = wage_for(player.ability);
+    }
+
+    /// Best free agent at a position, preferring one the club can afford.
+    pub(crate) fn best_free_agent(&self, position: Position, club: usize) -> Option<usize> {
+        let wage_room = self.clubs[club].wage_budget - self.squad_wage(club);
+        let mut affordable: Option<usize> = None;
+        let mut any: Option<usize> = None;
+        for (index, player) in self.players.iter().enumerate() {
+            if player.club.is_some() || player.position != position {
+                continue;
+            }
+            let better = |current: Option<usize>| match current {
+                None => true,
+                Some(current) => {
+                    player.ability > self.players[current].ability
+                        || (player.ability == self.players[current].ability && index < current)
+                }
+            };
+            if better(any) {
+                any = Some(index);
+            }
+            if player.wage <= wage_room && better(affordable) {
+                affordable = Some(index);
+            }
+        }
+        affordable.or(any)
+    }
+
+    /// Clears every injury and suspension between seasons.
+    pub(crate) fn recover_all(&mut self) {
+        for player in &mut self.players {
+            player.injured = 0;
+            player.suspended = 0;
+        }
+    }
+}
+
+fn average_ability(squad: &[usize], players: &[Player]) -> i64 {
+    if squad.is_empty() {
+        return 0;
+    }
+    let total: i64 = squad
+        .iter()
+        .map(|&player| i64::from(players[player].ability))
+        .sum();
+    total / squad.len() as i64
 }
 
 fn make_player(
     rng: &mut Rng,
     used_names: &mut HashSet<String>,
     index: usize,
-    position: Position,
-    ability: u8,
-    club: Option<usize>,
+    seed: PlayerSeed,
 ) -> Player {
     let name = unique_name(rng, used_names);
     Player {
         id: format!("p{:04}", index + 1),
         name,
-        position,
-        ability,
-        wage: wage_for(ability),
-        contract_years: if club.is_some() {
+        position: seed.position,
+        ability: seed.ability,
+        potential: seed.potential,
+        age: seed.age,
+        wage: wage_for(seed.ability),
+        contract_years: if seed.club.is_some() {
             rng.range(1, 4) as u8
         } else {
             0
         },
-        club,
+        club: seed.club,
         injured: 0,
         suspended: 0,
+        minutes: 0,
     }
+}
+
+/// Potential headroom shrinks with age.
+fn potential_for(rng: &mut Rng, ability: u8, age: u8) -> u8 {
+    let headroom = match age {
+        0..=20 => rng.range(8, 22),
+        21..=24 => rng.range(3, 14),
+        25..=28 => rng.range(0, 8),
+        _ => rng.range(0, 3),
+    };
+    (i64::from(ability) + headroom).min(100) as u8
 }
 
 fn unique_name(rng: &mut Rng, used_names: &mut HashSet<String>) -> String {

@@ -4,8 +4,16 @@ use std::collections::HashSet;
 
 use gaffer_demo::{DemoConfig, SeasonReport, run_demo};
 
+fn config(seed: u64, clubs: usize) -> DemoConfig {
+    DemoConfig {
+        seed,
+        clubs,
+        seasons: 1,
+    }
+}
+
 fn run(seed: u64) -> SeasonReport {
-    run_demo(DemoConfig { seed, clubs: 18 }).expect("demo runs")
+    run_demo(config(seed, 18)).expect("demo runs")
 }
 
 #[test]
@@ -81,7 +89,7 @@ fn champion_comes_from_the_top_eight() {
 
 #[test]
 fn short_run_with_eight_clubs_does_not_panic() {
-    let report = run_demo(DemoConfig { seed: 7, clubs: 8 }).expect("eight-club demo runs");
+    let report = run_demo(config(7, 8)).expect("eight-club demo runs");
     assert_eq!(report.league_matches, 28);
     assert_eq!(report.cup_matches, 14);
     assert_eq!(report.table.len(), 8);
@@ -112,7 +120,7 @@ fn penalty_shootouts_are_used_and_resolved() {
 
 #[test]
 fn too_few_clubs_is_a_clean_error() {
-    let error = run_demo(DemoConfig { seed: 1, clubs: 4 }).expect_err("must reject 4 clubs");
+    let error = run_demo(config(1, 4)).expect_err("must reject 4 clubs");
     assert_eq!(
         error.to_string(),
         "invalid configuration: at least 8 clubs are required for a top-eight Liguilla"

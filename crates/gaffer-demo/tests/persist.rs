@@ -10,9 +10,17 @@ use sqlx::PgPool;
 #[sqlx::test(migrations = "../gaffer-db/migrations")]
 async fn persist_writes_a_complete_season(pool: PgPool) {
     let database = Database::from_pool(pool.clone());
-    let summary = persist_season(&database, DemoConfig { seed: 7, clubs: 8 }, None)
-        .await
-        .expect("season persists");
+    let summary = persist_season(
+        &database,
+        DemoConfig {
+            seed: 7,
+            clubs: 8,
+            seasons: 1,
+        },
+        None,
+    )
+    .await
+    .expect("season persists");
 
     assert_eq!(summary.world_id.len(), 26);
     assert_eq!(summary.clubs, 8);
