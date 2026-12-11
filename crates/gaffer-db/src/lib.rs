@@ -6,6 +6,7 @@ use sqlx::postgres::PgPoolOptions;
 mod game;
 mod repo;
 mod session;
+mod transfer;
 
 pub use game::{
     Club, Contract, Fixture, MatchResult, NewClub, NewContract, NewFixture, NewMatchResult,
@@ -18,6 +19,7 @@ pub use repo::{
     World, WorldRuleSet,
 };
 pub use session::{Account, Invite, Seat, Session, WorldLease};
+pub use transfer::{NewSigning, SigningRecord};
 
 /// Errors produced by the database layer.
 #[derive(Debug, thiserror::Error)]
