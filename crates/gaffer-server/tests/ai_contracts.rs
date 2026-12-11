@@ -309,13 +309,13 @@ async fn ai_club_renews_a_good_expiring_player(pool: PgPool) {
     assert_eq!(renewal["club_id"], json!(club_id(0)));
     assert_eq!(renewal["player_id"], json!(player_id(0, 14)));
     assert_eq!(renewal["old_wage_cents"], json!(SEED_WAGE));
-    assert_eq!(renewal["new_wage_cents"], json!(72_500_000));
+    assert_eq!(renewal["new_wage_cents"], json!(6_480_000_000_i64));
     assert_eq!(renewal["old_years_remaining"], json!(1));
     let new_years = renewal["new_years_remaining"].as_i64().unwrap();
     assert!((1..=4).contains(&new_years), "{body:?}");
 
     let (wage, years, active) = contract_row(&pool, 0, 14).await;
-    assert_eq!(wage, 72_500_000);
+    assert_eq!(wage, 6_480_000_000);
     assert_eq!(i64::from(years), new_years);
     assert!(active);
     assert_eq!(squad_size(&pool, 0).await, 18);
