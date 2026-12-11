@@ -21,7 +21,10 @@ pub const METHODS: &[&str] = &[
 
 /// Returns whether `name` is a database-backed request method.
 pub fn is_method(name: &str) -> bool {
-    METHODS.contains(&name) || crate::session::is_method(name) || crate::advance::is_method(name)
+    METHODS.contains(&name)
+        || crate::session::is_method(name)
+        || crate::advance::is_method(name)
+        || crate::transfers::is_method(name)
 }
 
 /// An error produced while answering a request.
@@ -53,6 +56,18 @@ pub enum RequestError {
     },
     /// The season has no fixtures left to play.
     SeasonComplete(String),
+    /// The session is not allowed to act for the requested club.
+    NotYourClub(String),
+    /// The session neither owns the club seat nor a live host lease.
+    LeaseRequired(String),
+    /// A transfer or wage budget cannot absorb the move.
+    BudgetExceeded(String),
+    /// The move would break the squad size or goalkeeper minimum.
+    SquadLimit(String),
+    /// The selling club and buying club are the same.
+    SameClub(String),
+    /// The declared free-agent/contract state does not match the database.
+    FreeAgentMismatch(String),
     /// No database is configured, or the query failed.
     DatabaseUnavailable(String),
     /// An unexpected server-side failure.
@@ -71,6 +86,12 @@ impl RequestError {
             Self::InviteExhausted(_) => "invite_exhausted",
             Self::LeaseHeld { .. } => "lease_held",
             Self::SeasonComplete(_) => "season_complete",
+            Self::NotYourClub(_) => "not_your_club",
+            Self::LeaseRequired(_) => "lease_required",
+            Self::BudgetExceeded(_) => "budget_exceeded",
+            Self::SquadLimit(_) => "squad_limit",
+            Self::SameClub(_) => "same_club",
+            Self::FreeAgentMismatch(_) => "free_agent_mismatch",
             Self::DatabaseUnavailable(_) => "database_unavailable",
             Self::Internal(_) => "internal",
         }
@@ -85,6 +106,12 @@ impl RequestError {
             | Self::InviteExpired(message)
             | Self::InviteExhausted(message)
             | Self::SeasonComplete(message)
+            | Self::NotYourClub(message)
+            | Self::LeaseRequired(message)
+            | Self::BudgetExceeded(message)
+            | Self::SquadLimit(message)
+            | Self::SameClub(message)
+            | Self::FreeAgentMismatch(message)
             | Self::DatabaseUnavailable(message)
             | Self::Internal(message) => message,
             Self::Conflict { message, .. } | Self::LeaseHeld { message, .. } => message,
@@ -137,6 +164,30 @@ impl RequestError {
         Self::SeasonComplete(message.into())
     }
 
+    pub(crate) fn not_your_club(message: impl Into<String>) -> Self {
+        Self::NotYourClub(message.into())
+    }
+
+    pub(crate) fn lease_required(message: impl Into<String>) -> Self {
+        Self::LeaseRequired(message.into())
+    }
+
+    pub(crate) fn budget_exceeded(message: impl Into<String>) -> Self {
+        Self::BudgetExceeded(message.into())
+    }
+
+    pub(crate) fn squad_limit(message: impl Into<String>) -> Self {
+        Self::SquadLimit(message.into())
+    }
+
+    pub(crate) fn same_club(message: impl Into<String>) -> Self {
+        Self::SameClub(message.into())
+    }
+
+    pub(crate) fn free_agent_mismatch(message: impl Into<String>) -> Self {
+        Self::FreeAgentMismatch(message.into())
+    }
+
     fn unavailable(message: impl Into<String>) -> Self {
         Self::DatabaseUnavailable(message.into())
     }
@@ -173,6 +224,10 @@ pub async fn handle(
 
     if crate::advance::is_method(name) {
         return crate::advance::handle(db, name, args).await;
+    }
+
+    if crate::transfers::is_method(name) {
+        return crate::transfers::handle(db, name, args).await;
     }
 
     match name {
