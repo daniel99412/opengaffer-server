@@ -749,6 +749,8 @@ async fn season_summary(db: &Database, args: &Value) -> Result<Value, RequestErr
         None => Value::Null,
     };
 
+    let awards = season_awards(db, &world_id, &season_id).await?;
+
     Ok(json!({
         "season": season_value(&season),
         "champion": champion,
@@ -762,7 +764,201 @@ async fn season_summary(db: &Database, args: &Value) -> Result<Value, RequestErr
             "transfers": counts.transfers,
             "results": counts.results,
         },
+        "awards": awards,
     }))
+}
+
+/// Maximum entries returned for each awards list.
+const AWARD_LIMIT: usize = 5;
+
+/// Aggregates goals and assists for one season from the stored match reports.
+async fn season_awards(
+    db: &Database,
+    world_id: &str,
+    season_id: &str,
+) -> Result<Value, sqlx::Error> {
+    let reports = sqlx::query_as::<_, SeasonReportRow>(
+        "SELECT fixture.home_club_id AS home_club_id,
+                fixture.away_club_id AS away_club_id,
+                result.report_json AS report_json
+         FROM world.match_results result
+         JOIN world.fixtures fixture
+           ON fixture.world_id = result.world_id
+          AND fixture.id = result.fixture_id
+         WHERE result.world_id = $1
+           AND fixture.season_id = $2
+         ORDER BY fixture.match_date, fixture.id",
+    )
+    .bind(world_id)
+    .bind(season_id)
+    .fetch_all(db.pool())
+    .await?;
+
+    let mut tallies: HashMap<String, AwardTally> = HashMap::new();
+
+    for report in &reports {
+        for scorer in report_entries(&report.report_json, "home_scorers") {
+            record_award(&mut tallies, scorer, &report.home_club_id, true);
+        }
+        for scorer in report_entries(&report.report_json, "away_scorers") {
+            record_award(&mut tallies, scorer, &report.away_club_id, true);
+        }
+        for assist in report_entries(&report.report_json, "assists") {
+            let club_id = match assist.get("team").and_then(Value::as_str) {
+                Some("home") => Some(report.home_club_id.as_str()),
+                Some("away") => Some(report.away_club_id.as_str()),
+                _ => None,
+            };
+            if let Some(club_id) = club_id {
+                record_award(&mut tallies, assist, club_id, false);
+            }
+        }
+    }
+
+    let players = sqlx::query_as::<_, PlayerNameRow>(
+        "SELECT id, name FROM world.players WHERE world_id = $1",
+    )
+    .bind(world_id)
+    .fetch_all(db.pool())
+    .await?;
+    let player_names: HashMap<String, String> =
+        players.into_iter().map(|row| (row.id, row.name)).collect();
+
+    for tally in tallies.values_mut() {
+        if tally.player_name.is_empty()
+            && let Some(name) = player_names.get(&tally.player_id)
+        {
+            tally.player_name.clone_from(name);
+        }
+    }
+
+    let clubs =
+        sqlx::query_as::<_, ClubNameRow>("SELECT id, name FROM world.clubs WHERE world_id = $1")
+            .bind(world_id)
+            .fetch_all(db.pool())
+            .await?;
+    let club_names: HashMap<String, String> =
+        clubs.into_iter().map(|row| (row.id, row.name)).collect();
+
+    let club_name = |club_id: &str| club_names.get(club_id).cloned().unwrap_or_default();
+
+    let mut ranked: Vec<&AwardTally> = tallies.values().collect();
+
+    ranked.sort_by(|a, b| {
+        b.goals
+            .cmp(&a.goals)
+            .then_with(|| a.player_id.cmp(&b.player_id))
+    });
+    let top_scorers: Vec<Value> = ranked
+        .iter()
+        .filter(|tally| tally.goals > 0)
+        .take(AWARD_LIMIT)
+        .map(|tally| {
+            json!({
+                "player_id": &tally.player_id,
+                "player_name": &tally.player_name,
+                "club_id": &tally.club_id,
+                "club_name": club_name(&tally.club_id),
+                "goals": tally.goals,
+            })
+        })
+        .collect();
+
+    ranked.sort_by(|a, b| {
+        b.assists
+            .cmp(&a.assists)
+            .then_with(|| a.player_id.cmp(&b.player_id))
+    });
+    let top_assists: Vec<Value> = ranked
+        .iter()
+        .filter(|tally| tally.assists > 0)
+        .take(AWARD_LIMIT)
+        .map(|tally| {
+            json!({
+                "player_id": &tally.player_id,
+                "player_name": &tally.player_name,
+                "club_id": &tally.club_id,
+                "club_name": club_name(&tally.club_id),
+                "assists": tally.assists,
+            })
+        })
+        .collect();
+
+    ranked.sort_by(|a, b| {
+        mvp_score(b)
+            .cmp(&mvp_score(a))
+            .then_with(|| b.goals.cmp(&a.goals))
+            .then_with(|| b.assists.cmp(&a.assists))
+            .then_with(|| a.player_id.cmp(&b.player_id))
+    });
+    let mvp = ranked.first().map(|tally| {
+        json!({
+            "player_id": &tally.player_id,
+            "player_name": &tally.player_name,
+            "club_id": &tally.club_id,
+            "club_name": club_name(&tally.club_id),
+            "goals": tally.goals,
+            "assists": tally.assists,
+            "score": mvp_score(tally),
+        })
+    });
+
+    Ok(json!({
+        "top_scorers": top_scorers,
+        "top_assists": top_assists,
+        "mvp": mvp,
+    }))
+}
+
+/// Returns the entries stored under `key` when the report has an array there.
+fn report_entries<'a>(report: &'a Value, key: &str) -> &'a [Value] {
+    match report.get(key).and_then(Value::as_array) {
+        Some(entries) => entries.as_slice(),
+        None => &[],
+    }
+}
+
+/// Adds one goal (`is_goal`) or one assist to the player's tally.
+fn record_award(
+    tallies: &mut HashMap<String, AwardTally>,
+    entry: &Value,
+    club_id: &str,
+    is_goal: bool,
+) {
+    let Some(player_id) = entry.get("player_id").and_then(Value::as_str) else {
+        return;
+    };
+    let player_name = entry
+        .get("player_name")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+
+    let tally = tallies
+        .entry(player_id.to_string())
+        .or_insert_with(|| AwardTally {
+            player_id: player_id.to_string(),
+            player_name: String::new(),
+            club_id: club_id.to_string(),
+            goals: 0,
+            assists: 0,
+        });
+
+    if tally.player_name.is_empty() && !player_name.is_empty() {
+        tally.player_name = player_name.to_string();
+    }
+    if tally.club_id.is_empty() {
+        tally.club_id = club_id.to_string();
+    }
+    if is_goal {
+        tally.goals += 1;
+    } else {
+        tally.assists += 1;
+    }
+}
+
+/// Weighted score used to rank the MVP: three points per goal, two per assist.
+fn mvp_score(tally: &AwardTally) -> i64 {
+    i64::from(tally.goals) * 3 + i64::from(tally.assists) * 2
 }
 
 async fn liguilla_bracket(db: &Database, args: &Value) -> Result<Value, RequestError> {
@@ -1113,4 +1309,33 @@ struct SummaryCounts {
     transfers: i64,
     results: i64,
     total_goals: i64,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct SeasonReportRow {
+    home_club_id: String,
+    away_club_id: String,
+    report_json: Value,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct ClubNameRow {
+    id: String,
+    name: String,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct PlayerNameRow {
+    id: String,
+    name: String,
+}
+
+/// Accumulated goals, assists and club for one player in a season.
+#[derive(Debug)]
+struct AwardTally {
+    player_id: String,
+    player_name: String,
+    club_id: String,
+    goals: u32,
+    assists: u32,
 }
