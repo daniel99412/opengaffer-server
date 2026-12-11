@@ -13,6 +13,7 @@
 //! SHA-256. Each call still gets a fresh world id, so two creates never share a
 //! world.
 
+use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -49,6 +50,13 @@ const DAYS_PER_ROUND: i64 = 7;
 
 /// Players the engine needs per side, mirrored from `world.advance`.
 const MIN_SQUAD: usize = 11;
+
+/// Free agents inserted next to the contracted senior squads.
+///
+/// They come from catalog players outside every senior squad (u21/u19 people),
+/// so `players.search` with `free_agents = true` always has candidates and a
+/// human club can sign immediately on a fresh world.
+const FREE_AGENT_TARGET: usize = 24;
 
 /// Lease lifetime granted to the creating session.
 const HOST_LEASE_TTL_SECONDS: i64 = 300;
@@ -118,6 +126,7 @@ async fn world_create(db: &Database, args: &Value) -> Result<Value, RequestError
             "name": name,
             "clubs": created.clubs,
             "players": created.players,
+            "free_agents": created.free_agents,
             "fixtures": created.fixtures,
             "seats": created.seats,
             "host_epoch": created.host_epoch,
@@ -175,6 +184,7 @@ struct WorldPlan {
     starts_on: NaiveDate,
     ends_on: NaiveDate,
     clubs: Vec<PlannedClub>,
+    free_agents: Vec<PlannedPlayer>,
     fixtures: Vec<PlannedFixture>,
 }
 
@@ -195,7 +205,8 @@ struct PlannedPlayer {
     position: &'static str,
     ability: i16,
     potential: i16,
-    contract: PlannedContract,
+    /// Active contract; `None` for a free agent.
+    contract: Option<PlannedContract>,
 }
 
 struct PlannedContract {
@@ -245,6 +256,8 @@ fn build_plan(pack: &DataPack, seed: u64) -> Result<WorldPlan, RequestError> {
         planned_clubs.push(plan_club(pack, club, team)?);
     }
 
+    let free_agents = plan_free_agents(pack, seed)?;
+
     let starts_on = parse_date(SEASON_STARTS_ON, "season start")?;
     let ends_on = parse_date(SEASON_ENDS_ON, "season end")?;
 
@@ -266,8 +279,54 @@ fn build_plan(pack: &DataPack, seed: u64) -> Result<WorldPlan, RequestError> {
         starts_on,
         ends_on,
         clubs: planned_clubs,
+        free_agents,
         fixtures,
     })
+}
+
+/// Picks deterministic free agents from players outside every senior squad.
+///
+/// Ordering by `SHA-256(seed | person_id)` makes the selection stable for a
+/// catalog and seed without touching the catalog checksum; ids stay the
+/// catalog person ULIDs.
+fn plan_free_agents(pack: &DataPack, seed: i64) -> Result<Vec<PlannedPlayer>, RequestError> {
+    let senior_teams: HashSet<&str> = pack
+        .teams
+        .iter()
+        .filter(|team| team.age_group == AgeGroup::Senior)
+        .map(|team| team.id.as_str())
+        .collect();
+
+    let used: HashSet<&str> = pack
+        .contracts
+        .iter()
+        .filter(|contract| senior_teams.contains(contract.team_id.as_str()))
+        .map(|contract| contract.person_id.as_str())
+        .collect();
+
+    let mut candidates: Vec<&Person> = pack
+        .people
+        .iter()
+        .filter(|person| person.kind == PersonKind::Player)
+        .filter(|person| !used.contains(person.id.as_str()))
+        .collect();
+
+    candidates.sort_by(|left, right| {
+        free_agent_rank(seed, &left.id)
+            .cmp(&free_agent_rank(seed, &right.id))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    candidates.truncate(FREE_AGENT_TARGET);
+
+    candidates.into_iter().map(plan_free_agent).collect()
+}
+
+/// Deterministic selection rank for one free-agent candidate.
+fn free_agent_rank(seed: i64, person_id: &str) -> [u8; 16] {
+    let digest = Sha256::digest(format!("{seed}|free-agent|{person_id}").as_bytes());
+    let mut rank = [0u8; 16];
+    rank.copy_from_slice(&digest[..16]);
+    rank
 }
 
 /// Reads the legs of the Liga MX regular phase.
@@ -384,7 +443,11 @@ fn plan_club(pack: &DataPack, club: &Club, team: &Team) -> Result<PlannedClub, R
     // ships. The active senior wage bill is the ground truth, so the created
     // world never starts over its ceiling.
     let initial_wages = players.iter().fold(0i64, |total, player| {
-        total.saturating_add(player.contract.wage_cents)
+        let wage = player
+            .contract
+            .as_ref()
+            .map_or(0, |contract| contract.wage_cents);
+        total.saturating_add(wage)
     });
     let enforced_ceiling = initial_wages
         .saturating_mul(WAGE_HEADROOM_PERCENT)
@@ -410,13 +473,25 @@ fn plan_player(person: &Person, contract: &ContractSeed) -> Result<PlannedPlayer
         position: db_position(person.position),
         ability: i16::from(person.ability),
         potential: i16::from(person.potential),
-        contract: PlannedContract {
+        contract: Some(PlannedContract {
             id: contract.id.clone(),
             wage_cents: pesos_to_cents(contract.wage)?,
             years_remaining: i16::from(contract.years),
             signed_on: parse_date(&contract.start_date, "contract start")?,
             expires_on: parse_date(&contract.end_date, "contract end")?,
-        },
+        }),
+    })
+}
+
+fn plan_free_agent(person: &Person) -> Result<PlannedPlayer, RequestError> {
+    Ok(PlannedPlayer {
+        id: person.id.clone(),
+        name: format!("{} {}", person.first_name, person.last_name),
+        birth_date: parse_date(&person.birth_date, "birth date")?,
+        position: db_position(person.position),
+        ability: i16::from(person.ability),
+        potential: i16::from(person.potential),
+        contract: None,
     })
 }
 
@@ -449,6 +524,7 @@ struct CreatedWorld {
     season_id: String,
     clubs: usize,
     players: usize,
+    free_agents: usize,
     fixtures: usize,
     seats: usize,
     host_epoch: i64,
@@ -490,23 +566,43 @@ async fn persist_world(
             )
             .await?;
 
-            db.insert_contract(
-                world_id,
-                &NewContract {
-                    id: player.contract.id.clone(),
-                    player_id: player.id.clone(),
-                    club_id: club.id.clone(),
-                    wage_cents: player.contract.wage_cents,
-                    years_remaining: player.contract.years_remaining,
-                    signed_on: player.contract.signed_on,
-                    expires_on: player.contract.expires_on,
-                    active: true,
-                },
-            )
-            .await?;
+            if let Some(contract) = &player.contract {
+                db.insert_contract(
+                    world_id,
+                    &NewContract {
+                        id: contract.id.clone(),
+                        player_id: player.id.clone(),
+                        club_id: club.id.clone(),
+                        wage_cents: contract.wage_cents,
+                        years_remaining: contract.years_remaining,
+                        signed_on: contract.signed_on,
+                        expires_on: contract.expires_on,
+                        active: true,
+                    },
+                )
+                .await?;
 
-            players += 1;
+                players += 1;
+            }
         }
+    }
+
+    let mut free_agents = 0usize;
+    for player in &plan.free_agents {
+        db.insert_player(
+            world_id,
+            &NewPlayer {
+                id: player.id.clone(),
+                name: player.name.clone(),
+                birth_date: player.birth_date,
+                position: player.position.to_owned(),
+                ability: player.ability,
+                potential: player.potential,
+            },
+        )
+        .await?;
+
+        free_agents += 1;
     }
 
     let season_id = derived_id(&format!("{world_id}|season|{SEASON_NAME}"));
@@ -560,6 +656,7 @@ async fn persist_world(
         season_id,
         clubs: plan.clubs.len(),
         players,
+        free_agents,
         fixtures: plan.fixtures.len(),
         seats,
         host_epoch: lease.epoch,
