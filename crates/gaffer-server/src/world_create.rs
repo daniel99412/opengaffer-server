@@ -62,6 +62,12 @@ const DERIVED_ID_TIMESTAMP_MS: u64 = 1_782_864_000_000;
 /// How many cents make one Mexican peso.
 const PESOS_TO_CENTS: u64 = 100;
 
+/// Wage headroom enforced over the initial senior wage bill.
+///
+/// `125` keeps a 25% cushion so every pack, even one with stale budgets, is
+/// playable through `transfers.sign` and `world.ai_market`.
+const WAGE_HEADROOM_PERCENT: i64 = 125;
+
 /// Returns whether `name` is a world-creation request method.
 pub fn is_method(name: &str) -> bool {
     METHODS.contains(&name)
@@ -374,12 +380,23 @@ fn plan_club(pack: &DataPack, club: &Club, team: &Team) -> Result<PlannedClub, R
         )));
     }
 
+    // Hardening: a stale pack may ship a ceiling below the squad it also
+    // ships. The active senior wage bill is the ground truth, so the created
+    // world never starts over its ceiling.
+    let initial_wages = players.iter().fold(0i64, |total, player| {
+        total.saturating_add(player.contract.wage_cents)
+    });
+    let enforced_ceiling = initial_wages
+        .saturating_mul(WAGE_HEADROOM_PERCENT)
+        .saturating_div(100);
+    let wage_budget_cents = pesos_to_cents(club.wage_budget)?.max(enforced_ceiling);
+
     Ok(PlannedClub {
         id: club.id.clone(),
         name: club.name.clone(),
         short_name: club.short_name.clone(),
         budget_cents: pesos_to_cents(club.transfer_budget)?,
-        wage_budget_cents: pesos_to_cents(club.wage_budget)?,
+        wage_budget_cents,
         reputation: i32::from(club.reputation),
         players,
     })

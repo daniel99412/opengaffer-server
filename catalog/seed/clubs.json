@@ -8,7 +8,7 @@
     "tier": 1,
     "reputation": 65,
     "transfer_budget": 137312500,
-    "wage_budget": 338000000,
+    "wage_budget": 688250000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -21,7 +21,7 @@
     "tier": 2,
     "reputation": 46,
     "transfer_budget": 48668000,
-    "wage_budget": 169280000,
+    "wage_budget": 414280000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -34,7 +34,7 @@
     "tier": 1,
     "reputation": 68,
     "transfer_budget": 157216000,
-    "wage_budget": 369920000,
+    "wage_budget": 792350000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -47,7 +47,7 @@
     "tier": 2,
     "reputation": 53,
     "transfer_budget": 74438500,
-    "wage_budget": 224720000,
+    "wage_budget": 500100000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -60,7 +60,7 @@
     "tier": 1,
     "reputation": 70,
     "transfer_budget": 171500000,
-    "wage_budget": 392000000,
+    "wage_budget": 768460000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -73,7 +73,7 @@
     "tier": 2,
     "reputation": 59,
     "transfer_budget": 102689500,
-    "wage_budget": 278480000,
+    "wage_budget": 579240000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -86,7 +86,7 @@
     "tier": 1,
     "reputation": 59,
     "transfer_budget": 102689500,
-    "wage_budget": 278480000,
+    "wage_budget": 607270000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -99,7 +99,7 @@
     "tier": 1,
     "reputation": 60,
     "transfer_budget": 108000000,
-    "wage_budget": 288000000,
+    "wage_budget": 617590000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -112,7 +112,7 @@
     "tier": 2,
     "reputation": 49,
     "transfer_budget": 58824500,
-    "wage_budget": 192080000,
+    "wage_budget": 443120000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -125,7 +125,7 @@
     "tier": 1,
     "reputation": 84,
     "transfer_budget": 296352000,
-    "wage_budget": 564480000,
+    "wage_budget": 1198090000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -138,7 +138,7 @@
     "tier": 1,
     "reputation": 52,
     "transfer_budget": 70304000,
-    "wage_budget": 216320000,
+    "wage_budget": 495340000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -151,7 +151,7 @@
     "tier": 2,
     "reputation": 56,
     "transfer_budget": 87808000,
-    "wage_budget": 250880000,
+    "wage_budget": 511150000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -164,7 +164,7 @@
     "tier": 1,
     "reputation": 74,
     "transfer_budget": 202612000,
-    "wage_budget": 438080000,
+    "wage_budget": 905500000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -177,7 +177,7 @@
     "tier": 1,
     "reputation": 53,
     "transfer_budget": 74438500,
-    "wage_budget": 224720000,
+    "wage_budget": 483950000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -190,7 +190,7 @@
     "tier": 2,
     "reputation": 46,
     "transfer_budget": 48668000,
-    "wage_budget": 169280000,
+    "wage_budget": 416260000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -203,7 +203,7 @@
     "tier": 2,
     "reputation": 47,
     "transfer_budget": 51911500,
-    "wage_budget": 176720000,
+    "wage_budget": 409570000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -216,7 +216,7 @@
     "tier": 2,
     "reputation": 57,
     "transfer_budget": 92596500,
-    "wage_budget": 259920000,
+    "wage_budget": 546950000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -229,7 +229,7 @@
     "tier": 2,
     "reputation": 46,
     "transfer_budget": 48668000,
-    "wage_budget": 169280000,
+    "wage_budget": 428430000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -242,7 +242,7 @@
     "tier": 1,
     "reputation": 78,
     "transfer_budget": 237276000,
-    "wage_budget": 486720000,
+    "wage_budget": 1004920000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -255,7 +255,7 @@
     "tier": 1,
     "reputation": 85,
     "transfer_budget": 307062500,
-    "wage_budget": 578000000,
+    "wage_budget": 1343950000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -268,7 +268,7 @@
     "tier": 1,
     "reputation": 85,
     "transfer_budget": 307062500,
-    "wage_budget": 578000000,
+    "wage_budget": 1269860000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -281,7 +281,7 @@
     "tier": 1,
     "reputation": 65,
     "transfer_budget": 137312500,
-    "wage_budget": 338000000,
+    "wage_budget": 744570000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -294,7 +294,7 @@
     "tier": 1,
     "reputation": 56,
     "transfer_budget": 87808000,
-    "wage_budget": 250880000,
+    "wage_budget": 504620000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -307,7 +307,7 @@
     "tier": 2,
     "reputation": 53,
     "transfer_budget": 74438500,
-    "wage_budget": 224720000,
+    "wage_budget": 491410000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -320,7 +320,7 @@
     "tier": 1,
     "reputation": 72,
     "transfer_budget": 186624000,
-    "wage_budget": 414720000,
+    "wage_budget": 874260000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -333,7 +333,7 @@
     "tier": 2,
     "reputation": 55,
     "transfer_budget": 83187500,
-    "wage_budget": 242000000,
+    "wage_budget": 515300000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -346,7 +346,7 @@
     "tier": 2,
     "reputation": 50,
     "transfer_budget": 62500000,
-    "wage_budget": 200000000,
+    "wage_budget": 444070000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -359,7 +359,7 @@
     "tier": 1,
     "reputation": 78,
     "transfer_budget": 237276000,
-    "wage_budget": 486720000,
+    "wage_budget": 1009730000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -372,7 +372,7 @@
     "tier": 1,
     "reputation": 75,
     "transfer_budget": 210937500,
-    "wage_budget": 450000000,
+    "wage_budget": 917020000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -385,7 +385,7 @@
     "tier": 2,
     "reputation": 51,
     "transfer_budget": 66325500,
-    "wage_budget": 208080000,
+    "wage_budget": 445560000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -398,7 +398,7 @@
     "tier": 1,
     "reputation": 58,
     "transfer_budget": 97556000,
-    "wage_budget": 269120000,
+    "wage_budget": 569600000,
     "source": "user_supplied",
     "confidence": "high"
   },
@@ -411,7 +411,7 @@
     "tier": 2,
     "reputation": 50,
     "transfer_budget": 62500000,
-    "wage_budget": 200000000,
+    "wage_budget": 456900000,
     "source": "user_supplied",
     "confidence": "high"
   }

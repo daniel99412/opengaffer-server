@@ -140,6 +140,46 @@ fn counts_match_the_design() {
 }
 
 #[test]
+fn wage_budgets_cover_the_senior_squads() {
+    let pack = build_demo_pack(SEED);
+    let senior_teams: HashMap<&str, &str> = pack
+        .teams
+        .iter()
+        .filter(|team| team.age_group == AgeGroup::Senior)
+        .map(|team| (team.id.as_str(), team.club_id.as_str()))
+        .collect();
+
+    let mut bills: HashMap<&str, u64> = HashMap::new();
+    for contract in &pack.contracts {
+        if let Some(club_id) = senior_teams.get(contract.team_id.as_str()) {
+            *bills.entry(club_id).or_default() += contract.wage;
+        }
+    }
+
+    assert_eq!(
+        bills.len(),
+        pack.clubs.len(),
+        "every club has a senior squad"
+    );
+    for club in &pack.clubs {
+        let bill = bills.get(club.id.as_str()).copied().unwrap_or(0);
+        assert!(bill > 0, "club `{}` ships no senior wages", club.id);
+        assert!(
+            club.wage_budget * 100 >= bill * 120,
+            "club `{}` ceiling {} does not cover 1.2x the senior bill {bill}",
+            club.id,
+            club.wage_budget
+        );
+        assert_eq!(
+            club.wage_budget,
+            bill * 125 / 100,
+            "club `{}` ceiling is not derived from its senior bill",
+            club.id
+        );
+    }
+}
+
+#[test]
 fn identifiers_are_unique_ulids() {
     let pack = build_demo_pack(SEED);
     let mut seen = HashSet::new();

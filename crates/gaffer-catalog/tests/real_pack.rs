@@ -54,6 +54,38 @@ fn entity_mut<'a>(fixture: &'a mut serde_json::Value, qid: &str) -> &'a mut serd
 }
 
 #[test]
+fn wage_budgets_cover_the_senior_squads() {
+    let pack = build_pack();
+
+    let mut bills: HashMap<&str, u64> = HashMap::new();
+    for contract in &pack.contracts {
+        *bills.entry(contract.club_id.as_str()).or_default() += contract.wage;
+    }
+
+    assert_eq!(
+        bills.len(),
+        pack.clubs.len(),
+        "every club has a senior squad"
+    );
+    for club in &pack.clubs {
+        let bill = bills.get(club.id.as_str()).copied().unwrap_or(0);
+        assert!(bill > 0, "club `{}` ships no senior wages", club.id);
+        assert!(
+            club.wage_budget * 100 >= bill * 120,
+            "club `{}` ceiling {} does not cover 1.2x the senior bill {bill}",
+            club.id,
+            club.wage_budget
+        );
+        assert_eq!(
+            club.wage_budget,
+            bill * 125 / 100,
+            "club `{}` ceiling is not derived from its senior bill",
+            club.id
+        );
+    }
+}
+
+#[test]
 fn normalizes_counts_and_references() {
     let pack = build_pack();
     let counts = pack.manifest.counts;
