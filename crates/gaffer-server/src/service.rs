@@ -438,13 +438,24 @@ async fn clubs_squad(db: &Database, args: &Value) -> Result<Value, RequestError>
         None => HashMap::new(),
     };
 
+    // Injuries are not season-scoped, so every live injury row for the club is
+    // exposed. `0` means the player is fit.
+    let injured: HashMap<String, i16> = db
+        .list_unavailable_players(&world_id, &club_id)
+        .await?
+        .into_iter()
+        .filter(|entry| entry.kind == "injury")
+        .map(|entry| (entry.player_id, entry.matches_remaining))
+        .collect();
+
     Ok(json!({
         "club": club_value(&club),
         "players": players
             .iter()
             .map(|player| {
                 let banned_matches = banned.get(&player.id).copied().unwrap_or(0);
-                player_value(player, banned_matches)
+                let injured_matches = injured.get(&player.id).copied().unwrap_or(0);
+                player_value(player, banned_matches, injured_matches)
             })
             .collect::<Vec<_>>(),
         "contracts": contracts.iter().map(contract_value).collect::<Vec<_>>(),
@@ -994,7 +1005,7 @@ fn club_value(club: &Club) -> Value {
     })
 }
 
-fn player_value(player: &Player, banned_matches: i32) -> Value {
+fn player_value(player: &Player, banned_matches: i32, injured_matches: i16) -> Value {
     json!({
         "world_id": &player.world_id,
         "id": &player.id,
@@ -1004,6 +1015,7 @@ fn player_value(player: &Player, banned_matches: i32) -> Value {
         "ability": player.ability,
         "potential": player.potential,
         "banned_matches": banned_matches,
+        "injured_matches": injured_matches,
         "created_at": player.created_at,
     })
 }

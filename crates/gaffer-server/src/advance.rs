@@ -219,6 +219,12 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
             .unwrap_or_default();
         db.apply_round_discipline(world_id, season_id, &playing_clubs, &tallies)
             .await?;
+
+        // Injuries settle from the same stored reports. Old injuries tick down
+        // for the clubs that played, then this round's new injuries are added,
+        // so a knock in round N applies from round N+1.
+        db.apply_round_injuries(world_id, season_id, &playing_clubs, round)
+            .await?;
     }
 
     let standings = recompute_standings(db, world_id, season_id, &clubs).await?;
