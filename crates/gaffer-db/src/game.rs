@@ -6,7 +6,7 @@
 //! compile-time macros so the crate does not need `SQLX_OFFLINE` data.
 
 use chrono::{DateTime, NaiveDate, Utc};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{Database, DbError};
 
@@ -241,6 +241,32 @@ pub struct UnavailablePlayer {
     pub reason: String,
     /// Matches the player is expected to miss.
     pub matches_remaining: i16,
+}
+
+/// One starter in a club's saved lineup.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LineupPlayer {
+    /// Player id (scoped to the world).
+    pub player_id: String,
+    /// Display name captured when the lineup was saved.
+    pub player_name: String,
+    /// Playing position captured when the lineup was saved.
+    pub position: String,
+}
+
+/// A club's saved tactics in `world.club_tactics`.
+#[derive(Debug, Clone)]
+pub struct ClubTactics {
+    /// Owning world.
+    pub world_id: String,
+    /// Club the lineup belongs to.
+    pub club_id: String,
+    /// Formation label, e.g. `4-4-2`.
+    pub formation: String,
+    /// Ordered starters; the display order is preserved.
+    pub lineup: Vec<LineupPlayer>,
+    /// Last save timestamp.
+    pub updated_at: DateTime<Utc>,
 }
 
 /// Input for [`Database::insert_club`].
@@ -487,6 +513,52 @@ const AVAILABILITY_COLUMNS: &str = "world_id, id, player_id, kind, reason, \
      matches_remaining, created_at";
 
 const SEASON_BRACKET_COLUMNS: &str = "world_id, season_id, bracket_json, digest, created_at";
+
+const TACTICS_COLUMNS: &str = "world_id, club_id, formation, lineup_json, updated_at";
+
+/// Raw `world.club_tactics` row; `lineup_json` is parsed by [`parse_lineup`].
+#[derive(Debug, sqlx::FromRow)]
+struct ClubTacticsRow {
+    world_id: String,
+    club_id: String,
+    formation: String,
+    lineup_json: Value,
+    updated_at: DateTime<Utc>,
+}
+
+/// Parses a stored `lineup_json` document, dropping malformed entries.
+fn parse_lineup(value: &Value) -> Vec<LineupPlayer> {
+    let Some(entries) = value.as_array() else {
+        return Vec::new();
+    };
+
+    entries
+        .iter()
+        .filter_map(|entry| {
+            Some(LineupPlayer {
+                player_id: entry.get("player_id")?.as_str()?.to_owned(),
+                player_name: entry.get("player_name")?.as_str()?.to_owned(),
+                position: entry.get("position")?.as_str()?.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// Serialises a lineup into the stored JSON array shape.
+fn lineup_json(lineup: &[LineupPlayer]) -> Value {
+    Value::Array(
+        lineup
+            .iter()
+            .map(|player| {
+                json!({
+                    "player_id": &player.player_id,
+                    "player_name": &player.player_name,
+                    "position": &player.position,
+                })
+            })
+            .collect(),
+    )
+}
 
 impl Database {
     // ── clubs ──────────────────────────────────────────────────────────────
@@ -1286,6 +1358,70 @@ impl Database {
         .await?;
 
         Ok(unavailable)
+    }
+
+    // ── tactics ────────────────────────────────────────────────────────────
+
+    /// Loads a club's saved tactics, if it has ever saved any.
+    pub async fn load_club_tactics(
+        &self,
+        world_id: &str,
+        club_id: &str,
+    ) -> Result<Option<ClubTactics>, DbError> {
+        let sql = format!(
+            "SELECT {TACTICS_COLUMNS} FROM world.club_tactics
+             WHERE world_id = $1 AND club_id = $2"
+        );
+
+        let row = sqlx::query_as::<_, ClubTacticsRow>(&sql)
+            .bind(world_id)
+            .bind(club_id)
+            .fetch_optional(self.pool())
+            .await?;
+
+        Ok(row.map(|row| ClubTactics {
+            world_id: row.world_id,
+            club_id: row.club_id,
+            formation: row.formation,
+            lineup: parse_lineup(&row.lineup_json),
+            updated_at: row.updated_at,
+        }))
+    }
+
+    /// Inserts or replaces a club's saved tactics.
+    pub async fn save_club_tactics(
+        &self,
+        world_id: &str,
+        club_id: &str,
+        formation: &str,
+        lineup: &[LineupPlayer],
+    ) -> Result<ClubTactics, DbError> {
+        let sql = format!(
+            "INSERT INTO world.club_tactics
+             (world_id, club_id, formation, lineup_json)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (world_id, club_id) DO UPDATE
+             SET formation = EXCLUDED.formation,
+                 lineup_json = EXCLUDED.lineup_json,
+                 updated_at = now()
+             RETURNING {TACTICS_COLUMNS}"
+        );
+
+        let row = sqlx::query_as::<_, ClubTacticsRow>(&sql)
+            .bind(world_id)
+            .bind(club_id)
+            .bind(formation)
+            .bind(lineup_json(lineup))
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(ClubTactics {
+            world_id: row.world_id,
+            club_id: row.club_id,
+            formation: row.formation,
+            lineup: parse_lineup(&row.lineup_json),
+            updated_at: row.updated_at,
+        })
     }
 }
 

@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use gaffer_db::{Club, Database, Fixture, NewMatchResult, NewStanding, Player};
+use gaffer_db::{Club, Database, Fixture, LineupPlayer, NewMatchResult, NewStanding, Player};
 use gaffer_sim::{MatchInput, PlayerSnapshot, Position, TeamSnapshot, simulate};
 use serde_json::{Value, json};
 
@@ -185,9 +185,12 @@ fn select_rounds(unplayed: Vec<Fixture>, rounds: usize) -> (Vec<Fixture>, Vec<i3
 
 /// Builds a [`TeamSnapshot`] from a club's active contracts.
 ///
-/// Injured or suspended players are left out first; if that drops the squad
-/// below a legal eleven, the best unavailable players are called up anyway so
-/// the engine always receives a valid side (matching the demo).
+/// When the club has saved tactics whose eleven players still have active
+/// contracts at the club, exactly those starters are fielded. Otherwise the
+/// full squad is passed to the engine, which picks the best eleven. Injured or
+/// suspended players are left out of the fallback first; if that drops the
+/// squad below a legal eleven, the best unavailable players are called up
+/// anyway so the engine always receives a valid side (matching the demo).
 async fn build_team_snapshot(
     db: &Database,
     world_id: &str,
@@ -200,6 +203,18 @@ async fn build_team_snapshot(
             club.id,
             players.len()
         )));
+    }
+
+    let starters = db
+        .load_club_tactics(world_id, &club.id)
+        .await?
+        .and_then(|tactics| select_stored_eleven(&tactics.lineup, &players));
+    if let Some(starters) = starters {
+        return Ok(TeamSnapshot {
+            id: club.id.clone(),
+            name: club.name.clone(),
+            players: starters.into_iter().map(snapshot_player).collect(),
+        });
     }
 
     let unavailable: HashSet<String> = db
@@ -229,21 +244,55 @@ async fn build_team_snapshot(
         chosen.extend(forced.into_iter().take(missing));
     }
 
-    let players = chosen
-        .into_iter()
-        .map(|player| PlayerSnapshot {
-            id: player.id.clone(),
-            name: player.name.clone(),
-            position: position(&player.position),
-            ability: player.ability.clamp(1, 100) as u8,
-        })
-        .collect();
+    let players = chosen.into_iter().map(snapshot_player).collect();
 
     Ok(TeamSnapshot {
         id: club.id.clone(),
         name: club.name.clone(),
         players,
     })
+}
+
+/// Returns the stored starters when the saved lineup still names eleven
+/// distinct players active at the club, in display order.
+///
+/// `players` is already scoped to the club's active contracts, so a player who
+/// left, retired or lost the contract simply disappears from the map. `None`
+/// means the lineup is stale or malformed and the caller must fall back to the
+/// full squad.
+pub fn select_stored_eleven<'a>(
+    lineup: &[LineupPlayer],
+    players: &'a [Player],
+) -> Option<Vec<&'a Player>> {
+    if lineup.len() != MIN_SQUAD {
+        return None;
+    }
+
+    let active: HashMap<&str, &Player> = players
+        .iter()
+        .map(|player| (player.id.as_str(), player))
+        .collect();
+    let mut seen = HashSet::with_capacity(MIN_SQUAD);
+    let mut starters = Vec::with_capacity(MIN_SQUAD);
+
+    for entry in lineup {
+        if !seen.insert(entry.player_id.as_str()) {
+            return None;
+        }
+        starters.push(*active.get(entry.player_id.as_str())?);
+    }
+
+    Some(starters)
+}
+
+/// Maps a stored player row to the engine snapshot shape.
+fn snapshot_player(player: &Player) -> PlayerSnapshot {
+    PlayerSnapshot {
+        id: player.id.clone(),
+        name: player.name.clone(),
+        position: position(&player.position),
+        ability: player.ability.clamp(1, 100) as u8,
+    }
 }
 
 /// Rebuilds the season table from every recorded result and persists it.
@@ -464,5 +513,74 @@ fn required_token(args: &Value) -> Result<&str, RequestError> {
     match args.get("token").and_then(Value::as_str) {
         Some(token) if !token.trim().is_empty() => Ok(token),
         _ => Err(RequestError::unauthorized("a session token is required")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::{NaiveDate, Utc};
+
+    fn player(id: &str) -> Player {
+        Player {
+            world_id: "01JB7Y6Q3M8ZC4R5T9V2K1X0AB".to_owned(),
+            id: id.to_owned(),
+            name: format!("Player {id}"),
+            birth_date: NaiveDate::from_ymd_opt(2000, 1, 1).unwrap(),
+            position: "midfielder".to_owned(),
+            ability: 60,
+            potential: 70,
+            created_at: Utc::now(),
+        }
+    }
+
+    fn entry(player: &Player) -> LineupPlayer {
+        LineupPlayer {
+            player_id: player.id.clone(),
+            player_name: player.name.clone(),
+            position: player.position.clone(),
+        }
+    }
+
+    #[test]
+    fn stored_lineup_is_used_when_every_player_is_still_active() {
+        let squad: Vec<Player> = (0..12)
+            .map(|index| player(&format!("P{index:02}")))
+            .collect();
+        // Deliberately different from the squad order to prove display order wins.
+        let lineup: Vec<LineupPlayer> = (0..11).rev().map(|index| entry(&squad[index])).collect();
+
+        let starters = select_stored_eleven(&lineup, &squad).expect("lineup must validate");
+        let ids: Vec<&str> = starters.iter().map(|player| player.id.as_str()).collect();
+        let expected: Vec<&str> = (0..11)
+            .rev()
+            .map(|index| squad[index].id.as_str())
+            .collect();
+        assert_eq!(ids, expected);
+    }
+
+    #[test]
+    fn stored_lineup_is_ignored_when_a_player_left() {
+        let squad: Vec<Player> = (0..12)
+            .map(|index| player(&format!("P{index:02}")))
+            .collect();
+        let lineup: Vec<LineupPlayer> = (0..11).map(|index| entry(&squad[index])).collect();
+
+        // `P00` no longer has an active contract, so the saved eleven is stale.
+        assert!(select_stored_eleven(&lineup, &squad[1..]).is_none());
+    }
+
+    #[test]
+    fn stored_lineup_is_ignored_when_incomplete_or_duplicated() {
+        let squad: Vec<Player> = (0..12)
+            .map(|index| player(&format!("P{index:02}")))
+            .collect();
+
+        let ten: Vec<LineupPlayer> = (0..10).map(|index| entry(&squad[index])).collect();
+        assert!(select_stored_eleven(&ten, &squad).is_none());
+
+        let mut duplicated: Vec<LineupPlayer> = (0..11).map(|index| entry(&squad[index])).collect();
+        duplicated[10] = entry(&squad[0]);
+        assert!(select_stored_eleven(&duplicated, &squad).is_none());
     }
 }

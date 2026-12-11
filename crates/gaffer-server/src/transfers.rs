@@ -88,7 +88,7 @@ async fn transfers_sign(db: &Database, args: &Value) -> Result<Value, RequestErr
 /// The session must either manage the club's human seat or own the world's live
 /// host lease. A seat held by another session (or a live lease held by another
 /// session) is `not_your_club`; a world with neither is `lease_required`.
-async fn authorize_club(
+pub(crate) async fn authorize_club(
     db: &Database,
     world_id: &str,
     to_club_id: &str,
