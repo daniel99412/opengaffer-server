@@ -3,6 +3,7 @@
 pub mod advance;
 pub mod ai_contracts;
 pub mod ai_market;
+pub mod contracts;
 pub mod finances;
 pub mod market;
 pub mod offseason;
