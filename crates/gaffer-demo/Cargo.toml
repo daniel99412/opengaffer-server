@@ -1,0 +1,9 @@
+[package]
+name = "gaffer-demo"
+version.workspace = true
+edition.workspace = true
+description = "Headless, deterministic end-to-end season demo for OpenGaffer"
+
+[dependencies]
+gaffer-rules = { path = "../gaffer-rules" }
+gaffer-sim = { path = "../gaffer-sim" }

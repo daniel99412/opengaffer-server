@@ -3,8 +3,14 @@
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
+mod game;
 mod repo;
 
+pub use game::{
+    Club, Contract, Fixture, MatchResult, NewClub, NewContract, NewFixture, NewMatchResult,
+    NewPlayer, NewPlayerAvailability, NewSeason, NewStanding, NewTransfer, Player,
+    PlayerAvailability, Season, Standing, Transfer, UnavailablePlayer,
+};
 pub use repo::{
     CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
     World, WorldRuleSet,
@@ -114,7 +120,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 7);
+        assert_eq!(tables, 16);
     }
 
     #[sqlx::test(migrations = "./migrations")]

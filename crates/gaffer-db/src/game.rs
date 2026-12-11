@@ -1,0 +1,1497 @@
+//! Persistent game-state repository for the playable world.
+//!
+//! Every row is scoped to a `world_id`. The methods here cover clubs, players,
+//! contracts, seasons, fixtures, match results, transfers, standings and player
+//! availability. Queries are runtime (`sqlx::query` / `query_as`) rather than
+//! compile-time macros so the crate does not need `SQLX_OFFLINE` data.
+
+use chrono::{DateTime, NaiveDate, Utc};
+use serde_json::Value;
+
+use crate::{Database, DbError};
+
+/// A club in `world.clubs`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Club {
+    /// Owning world.
+    pub world_id: String,
+    /// Club ULID (scoped to the world).
+    pub id: String,
+    /// Full club name.
+    pub name: String,
+    /// Short display name, e.g. `AME`.
+    pub short_name: String,
+    /// Transfer budget, in cents.
+    pub budget_cents: i64,
+    /// Wage budget, in cents.
+    pub wage_budget_cents: i64,
+    /// Sporting reputation (free-form integer scale).
+    pub reputation: i32,
+    /// Creation timestamp.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A player in `world.players`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Player {
+    /// Owning world.
+    pub world_id: String,
+    /// Player ULID (scoped to the world).
+    pub id: String,
+    /// Player name.
+    pub name: String,
+    /// Date of birth.
+    pub birth_date: NaiveDate,
+    /// Playing position: `goalkeeper`, `defender`, `midfielder` or `forward`.
+    pub position: String,
+    /// Current ability, 1..=100.
+    pub ability: i16,
+    /// Potential ability, 1..=100.
+    pub potential: i16,
+    /// Creation timestamp.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A player contract in `world.contracts`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Contract {
+    /// Owning world.
+    pub world_id: String,
+    /// Contract ULID (scoped to the world).
+    pub id: String,
+    /// Player the contract belongs to.
+    pub player_id: String,
+    /// Club the player is contracted to.
+    pub club_id: String,
+    /// Wage per period, in cents.
+    pub wage_cents: i64,
+    /// Remaining contract length in years.
+    pub years_remaining: i16,
+    /// Signing date.
+    pub signed_on: NaiveDate,
+    /// Expiry date.
+    pub expires_on: NaiveDate,
+    /// Whether the contract is currently active.
+    pub active: bool,
+}
+
+/// A season in `world.seasons`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Season {
+    /// Owning world.
+    pub world_id: String,
+    /// Season ULID (scoped to the world).
+    pub id: String,
+    /// Competition the season belongs to.
+    pub competition_id: String,
+    /// Optional competition edition the season is based on.
+    pub edition_id: Option<String>,
+    /// Display name, e.g. `Apertura 2026`.
+    pub name: String,
+    /// Lifecycle status.
+    pub status: String,
+    /// Deterministic simulation seed.
+    pub seed: i64,
+    /// Start date.
+    pub starts_on: NaiveDate,
+    /// End date.
+    pub ends_on: NaiveDate,
+}
+
+/// A fixture in `world.fixtures`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Fixture {
+    /// Owning world.
+    pub world_id: String,
+    /// Fixture ULID (scoped to the world).
+    pub id: String,
+    /// Season the fixture belongs to.
+    pub season_id: String,
+    /// Matchday / round number.
+    pub round: i32,
+    /// Leg number (1- or 2-legged ties).
+    pub leg: i16,
+    /// Home club.
+    pub home_club_id: String,
+    /// Away club.
+    pub away_club_id: String,
+    /// Scheduled match date.
+    pub match_date: NaiveDate,
+    /// Fixture status.
+    pub status: String,
+}
+
+/// A simulated match result in `world.match_results`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct MatchResult {
+    /// Owning world.
+    pub world_id: String,
+    /// Fixture the result belongs to.
+    pub fixture_id: String,
+    /// Home goals.
+    pub home_goals: i16,
+    /// Away goals.
+    pub away_goals: i16,
+    /// Structured match report.
+    pub report_json: Value,
+    /// Content digest of the report.
+    pub digest: String,
+    /// Creation / last-update timestamp.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A transfer in `world.transfers`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Transfer {
+    /// Owning world.
+    pub world_id: String,
+    /// Transfer ULID (scoped to the world).
+    pub id: String,
+    /// Season the transfer happened in.
+    pub season_id: String,
+    /// Player that moved.
+    pub player_id: String,
+    /// Club the player left; `None` for free agents.
+    pub from_club_id: Option<String>,
+    /// Club the player joined.
+    pub to_club_id: String,
+    /// Transfer fee, in cents.
+    pub fee_cents: i64,
+    /// New wage, in cents.
+    pub wage_cents: i64,
+    /// Creation timestamp.
+    pub created_at: DateTime<Utc>,
+}
+
+/// A standings row in `world.standings`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Standing {
+    /// Owning world.
+    pub world_id: String,
+    /// Season the standings belong to.
+    pub season_id: String,
+    /// Club the row describes.
+    pub club_id: String,
+    /// Matches played.
+    pub played: i32,
+    /// Matches won.
+    pub won: i32,
+    /// Matches drawn.
+    pub drawn: i32,
+    /// Matches lost.
+    pub lost: i32,
+    /// Goals scored.
+    pub goals_for: i32,
+    /// Goals conceded.
+    pub goals_against: i32,
+    /// Points earned.
+    pub points: i32,
+    /// Table position (1-based).
+    pub position: i32,
+}
+
+/// A player availability entry in `world.player_availability`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct PlayerAvailability {
+    /// Owning world.
+    pub world_id: String,
+    /// Availability ULID (scoped to the world).
+    pub id: String,
+    /// Unavailable player.
+    pub player_id: String,
+    /// `injury` or `suspension`.
+    pub kind: String,
+    /// Human-readable reason.
+    pub reason: String,
+    /// Matches the player is expected to miss.
+    pub matches_remaining: i16,
+    /// Creation timestamp.
+    pub created_at: DateTime<Utc>,
+}
+
+/// An unavailable player joined with the player's name.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct UnavailablePlayer {
+    /// Owning world.
+    pub world_id: String,
+    /// Unavailable player.
+    pub player_id: String,
+    /// Player name.
+    pub player_name: String,
+    /// `injury` or `suspension`.
+    pub kind: String,
+    /// Human-readable reason.
+    pub reason: String,
+    /// Matches the player is expected to miss.
+    pub matches_remaining: i16,
+}
+
+/// Input for [`Database::insert_club`].
+#[derive(Debug, Clone)]
+pub struct NewClub {
+    /// Club ULID.
+    pub id: String,
+    /// Full club name.
+    pub name: String,
+    /// Short display name.
+    pub short_name: String,
+    /// Transfer budget, in cents.
+    pub budget_cents: i64,
+    /// Wage budget, in cents.
+    pub wage_budget_cents: i64,
+    /// Sporting reputation.
+    pub reputation: i32,
+}
+
+/// Input for [`Database::insert_player`].
+#[derive(Debug, Clone)]
+pub struct NewPlayer {
+    /// Player ULID.
+    pub id: String,
+    /// Player name.
+    pub name: String,
+    /// Date of birth.
+    pub birth_date: NaiveDate,
+    /// Playing position.
+    pub position: String,
+    /// Current ability, 1..=100.
+    pub ability: i16,
+    /// Potential ability, 1..=100.
+    pub potential: i16,
+}
+
+/// Input for [`Database::insert_contract`].
+#[derive(Debug, Clone)]
+pub struct NewContract {
+    /// Contract ULID.
+    pub id: String,
+    /// Player the contract belongs to.
+    pub player_id: String,
+    /// Club the player is contracted to.
+    pub club_id: String,
+    /// Wage per period, in cents.
+    pub wage_cents: i64,
+    /// Remaining contract length in years.
+    pub years_remaining: i16,
+    /// Signing date.
+    pub signed_on: NaiveDate,
+    /// Expiry date.
+    pub expires_on: NaiveDate,
+    /// Whether the contract is currently active.
+    pub active: bool,
+}
+
+/// Input for [`Database::create_season`].
+#[derive(Debug, Clone)]
+pub struct NewSeason {
+    /// Season ULID.
+    pub id: String,
+    /// Competition the season belongs to.
+    pub competition_id: String,
+    /// Optional competition edition.
+    pub edition_id: Option<String>,
+    /// Display name.
+    pub name: String,
+    /// Lifecycle status.
+    pub status: String,
+    /// Deterministic simulation seed.
+    pub seed: i64,
+    /// Start date.
+    pub starts_on: NaiveDate,
+    /// End date.
+    pub ends_on: NaiveDate,
+}
+
+/// Input for [`Database::insert_fixture`].
+#[derive(Debug, Clone)]
+pub struct NewFixture {
+    /// Fixture ULID.
+    pub id: String,
+    /// Season the fixture belongs to.
+    pub season_id: String,
+    /// Matchday / round number.
+    pub round: i32,
+    /// Leg number.
+    pub leg: i16,
+    /// Home club.
+    pub home_club_id: String,
+    /// Away club.
+    pub away_club_id: String,
+    /// Scheduled match date.
+    pub match_date: NaiveDate,
+    /// Fixture status.
+    pub status: String,
+}
+
+/// Input for [`Database::record_match_result`].
+#[derive(Debug, Clone)]
+pub struct NewMatchResult {
+    /// Fixture the result belongs to.
+    pub fixture_id: String,
+    /// Home goals.
+    pub home_goals: i16,
+    /// Away goals.
+    pub away_goals: i16,
+    /// Structured match report.
+    pub report_json: Value,
+    /// Content digest of the report.
+    pub digest: String,
+}
+
+/// Input for [`Database::record_transfer`].
+#[derive(Debug, Clone)]
+pub struct NewTransfer {
+    /// Transfer ULID.
+    pub id: String,
+    /// Season the transfer happened in.
+    pub season_id: String,
+    /// Player that moved.
+    pub player_id: String,
+    /// Club the player left; `None` for free agents.
+    pub from_club_id: Option<String>,
+    /// Club the player joined.
+    pub to_club_id: String,
+    /// Transfer fee, in cents.
+    pub fee_cents: i64,
+    /// New wage, in cents.
+    pub wage_cents: i64,
+}
+
+/// Input for [`Database::upsert_standing`].
+#[derive(Debug, Clone)]
+pub struct NewStanding {
+    /// Season the standings belong to.
+    pub season_id: String,
+    /// Club the row describes.
+    pub club_id: String,
+    /// Matches played.
+    pub played: i32,
+    /// Matches won.
+    pub won: i32,
+    /// Matches drawn.
+    pub drawn: i32,
+    /// Matches lost.
+    pub lost: i32,
+    /// Goals scored.
+    pub goals_for: i32,
+    /// Goals conceded.
+    pub goals_against: i32,
+    /// Points earned.
+    pub points: i32,
+    /// Table position (1-based).
+    pub position: i32,
+}
+
+/// Input for [`Database::set_player_availability`].
+#[derive(Debug, Clone)]
+pub struct NewPlayerAvailability {
+    /// Player that is unavailable.
+    pub player_id: String,
+    /// `injury` or `suspension`.
+    pub kind: String,
+    /// Human-readable reason.
+    pub reason: String,
+    /// Matches the player is expected to miss.
+    pub matches_remaining: i16,
+}
+
+const CLUB_COLUMNS: &str = "world_id, id, name, short_name, budget_cents, \
+     wage_budget_cents, reputation, created_at";
+
+const PLAYER_COLUMNS: &str = "world_id, id, name, birth_date, \"position\", ability, \
+     potential, created_at";
+
+const CONTRACT_COLUMNS: &str = "world_id, id, player_id, club_id, wage_cents, \
+     years_remaining, signed_on, expires_on, active";
+
+const SEASON_COLUMNS: &str = "world_id, id, competition_id, edition_id, name, status, \
+     seed, starts_on, ends_on";
+
+const FIXTURE_COLUMNS: &str = "world_id, id, season_id, \"round\", leg, home_club_id, \
+     away_club_id, match_date, status";
+
+const MATCH_RESULT_COLUMNS: &str = "world_id, fixture_id, home_goals, away_goals, \
+     report_json, digest, created_at";
+
+const TRANSFER_COLUMNS: &str = "world_id, id, season_id, player_id, from_club_id, \
+     to_club_id, fee_cents, wage_cents, created_at";
+
+const STANDING_COLUMNS: &str = "world_id, season_id, club_id, played, won, drawn, lost, \
+     goals_for, goals_against, points, \"position\"";
+
+const AVAILABILITY_COLUMNS: &str = "world_id, id, player_id, kind, reason, \
+     matches_remaining, created_at";
+
+impl Database {
+    // ── clubs ──────────────────────────────────────────────────────────────
+
+    /// Inserts a club into `world.clubs`.
+    pub async fn insert_club(&self, world_id: &str, new: &NewClub) -> Result<Club, DbError> {
+        let sql = format!(
+            "INSERT INTO world.clubs
+             (world_id, id, name, short_name, budget_cents, wage_budget_cents, reputation)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING {CLUB_COLUMNS}"
+        );
+
+        let club = sqlx::query_as::<_, Club>(&sql)
+            .bind(world_id)
+            .bind(&new.id)
+            .bind(&new.name)
+            .bind(&new.short_name)
+            .bind(new.budget_cents)
+            .bind(new.wage_budget_cents)
+            .bind(new.reputation)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(club)
+    }
+
+    /// Loads a single club.
+    pub async fn load_club(&self, world_id: &str, club_id: &str) -> Result<Option<Club>, DbError> {
+        let sql = format!("SELECT {CLUB_COLUMNS} FROM world.clubs WHERE world_id = $1 AND id = $2");
+
+        let club = sqlx::query_as::<_, Club>(&sql)
+            .bind(world_id)
+            .bind(club_id)
+            .fetch_optional(self.pool())
+            .await?;
+
+        Ok(club)
+    }
+
+    /// Lists every club in a world, ordered by name.
+    pub async fn list_clubs(&self, world_id: &str) -> Result<Vec<Club>, DbError> {
+        let sql =
+            format!("SELECT {CLUB_COLUMNS} FROM world.clubs WHERE world_id = $1 ORDER BY name, id");
+
+        let clubs = sqlx::query_as::<_, Club>(&sql)
+            .bind(world_id)
+            .fetch_all(self.pool())
+            .await?;
+
+        Ok(clubs)
+    }
+
+    // ── players ────────────────────────────────────────────────────────────
+
+    /// Inserts a player into `world.players`.
+    pub async fn insert_player(&self, world_id: &str, new: &NewPlayer) -> Result<Player, DbError> {
+        let sql = format!(
+            "INSERT INTO world.players
+             (world_id, id, name, birth_date, \"position\", ability, potential)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             RETURNING {PLAYER_COLUMNS}"
+        );
+
+        let player = sqlx::query_as::<_, Player>(&sql)
+            .bind(world_id)
+            .bind(&new.id)
+            .bind(&new.name)
+            .bind(new.birth_date)
+            .bind(&new.position)
+            .bind(new.ability)
+            .bind(new.potential)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(player)
+    }
+
+    /// Loads a single player.
+    pub async fn load_player(
+        &self,
+        world_id: &str,
+        player_id: &str,
+    ) -> Result<Option<Player>, DbError> {
+        let sql =
+            format!("SELECT {PLAYER_COLUMNS} FROM world.players WHERE world_id = $1 AND id = $2");
+
+        let player = sqlx::query_as::<_, Player>(&sql)
+            .bind(world_id)
+            .bind(player_id)
+            .fetch_optional(self.pool())
+            .await?;
+
+        Ok(player)
+    }
+
+    /// Lists the players with an active contract at a club, ordered by name.
+    pub async fn list_players(
+        &self,
+        world_id: &str,
+        club_id: &str,
+    ) -> Result<Vec<Player>, DbError> {
+        let sql = "SELECT DISTINCT player.world_id, player.id, player.name, player.birth_date, \
+                    player.\"position\", player.ability, player.potential, player.created_at
+             FROM world.players player
+             JOIN world.contracts contract
+               ON contract.world_id = player.world_id
+              AND contract.player_id = player.id
+             WHERE player.world_id = $1 AND contract.club_id = $2 AND contract.active
+             ORDER BY player.name, player.id";
+
+        let players = sqlx::query_as::<_, Player>(sql)
+            .bind(world_id)
+            .bind(club_id)
+            .fetch_all(self.pool())
+            .await?;
+
+        Ok(players)
+    }
+
+    // ── contracts ──────────────────────────────────────────────────────────
+
+    /// Inserts a contract into `world.contracts`.
+    pub async fn insert_contract(
+        &self,
+        world_id: &str,
+        new: &NewContract,
+    ) -> Result<Contract, DbError> {
+        let sql = format!(
+            "INSERT INTO world.contracts
+             (world_id, id, player_id, club_id, wage_cents, years_remaining,
+              signed_on, expires_on, active)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             RETURNING {CONTRACT_COLUMNS}"
+        );
+
+        let contract = sqlx::query_as::<_, Contract>(&sql)
+            .bind(world_id)
+            .bind(&new.id)
+            .bind(&new.player_id)
+            .bind(&new.club_id)
+            .bind(new.wage_cents)
+            .bind(new.years_remaining)
+            .bind(new.signed_on)
+            .bind(new.expires_on)
+            .bind(new.active)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(contract)
+    }
+
+    /// Lists the contracts at a club, ordered by expiry date.
+    pub async fn list_contracts(
+        &self,
+        world_id: &str,
+        club_id: &str,
+    ) -> Result<Vec<Contract>, DbError> {
+        let sql = format!(
+            "SELECT {CONTRACT_COLUMNS} FROM world.contracts
+             WHERE world_id = $1 AND club_id = $2
+             ORDER BY expires_on, id"
+        );
+
+        let contracts = sqlx::query_as::<_, Contract>(&sql)
+            .bind(world_id)
+            .bind(club_id)
+            .fetch_all(self.pool())
+            .await?;
+
+        Ok(contracts)
+    }
+
+    // ── seasons ────────────────────────────────────────────────────────────
+
+    /// Creates a season in `world.seasons`.
+    pub async fn create_season(&self, world_id: &str, new: &NewSeason) -> Result<Season, DbError> {
+        let sql = format!(
+            "INSERT INTO world.seasons
+             (world_id, id, competition_id, edition_id, name, status, seed, starts_on, ends_on)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             RETURNING {SEASON_COLUMNS}"
+        );
+
+        let season = sqlx::query_as::<_, Season>(&sql)
+            .bind(world_id)
+            .bind(&new.id)
+            .bind(&new.competition_id)
+            .bind(new.edition_id.as_deref())
+            .bind(&new.name)
+            .bind(&new.status)
+            .bind(new.seed)
+            .bind(new.starts_on)
+            .bind(new.ends_on)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(season)
+    }
+
+    /// Loads a single season.
+    pub async fn load_season(
+        &self,
+        world_id: &str,
+        season_id: &str,
+    ) -> Result<Option<Season>, DbError> {
+        let sql =
+            format!("SELECT {SEASON_COLUMNS} FROM world.seasons WHERE world_id = $1 AND id = $2");
+
+        let season = sqlx::query_as::<_, Season>(&sql)
+            .bind(world_id)
+            .bind(season_id)
+            .fetch_optional(self.pool())
+            .await?;
+
+        Ok(season)
+    }
+
+    // ── fixtures ───────────────────────────────────────────────────────────
+
+    /// Inserts a fixture into `world.fixtures`.
+    pub async fn insert_fixture(
+        &self,
+        world_id: &str,
+        new: &NewFixture,
+    ) -> Result<Fixture, DbError> {
+        let sql = format!(
+            "INSERT INTO world.fixtures
+             (world_id, id, season_id, \"round\", leg, home_club_id, away_club_id,
+              match_date, status)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+             RETURNING {FIXTURE_COLUMNS}"
+        );
+
+        let fixture = sqlx::query_as::<_, Fixture>(&sql)
+            .bind(world_id)
+            .bind(&new.id)
+            .bind(&new.season_id)
+            .bind(new.round)
+            .bind(new.leg)
+            .bind(&new.home_club_id)
+            .bind(&new.away_club_id)
+            .bind(new.match_date)
+            .bind(&new.status)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(fixture)
+    }
+
+    /// Lists a season's fixtures, ordered by round, leg and date.
+    pub async fn list_fixtures(
+        &self,
+        world_id: &str,
+        season_id: &str,
+    ) -> Result<Vec<Fixture>, DbError> {
+        let sql = format!(
+            "SELECT {FIXTURE_COLUMNS} FROM world.fixtures
+             WHERE world_id = $1 AND season_id = $2
+             ORDER BY \"round\", leg, match_date, id"
+        );
+
+        let fixtures = sqlx::query_as::<_, Fixture>(&sql)
+            .bind(world_id)
+            .bind(season_id)
+            .fetch_all(self.pool())
+            .await?;
+
+        Ok(fixtures)
+    }
+
+    // ── match results ──────────────────────────────────────────────────────
+
+    /// Records (or replaces) the result of a fixture.
+    pub async fn record_match_result(
+        &self,
+        world_id: &str,
+        new: &NewMatchResult,
+    ) -> Result<MatchResult, DbError> {
+        let sql = format!(
+            "INSERT INTO world.match_results
+             (world_id, fixture_id, home_goals, away_goals, report_json, digest)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (world_id, fixture_id) DO UPDATE
+             SET home_goals = EXCLUDED.home_goals,
+                 away_goals = EXCLUDED.away_goals,
+                 report_json = EXCLUDED.report_json,
+                 digest = EXCLUDED.digest,
+                 created_at = now()
+             RETURNING {MATCH_RESULT_COLUMNS}"
+        );
+
+        let result = sqlx::query_as::<_, MatchResult>(&sql)
+            .bind(world_id)
+            .bind(&new.fixture_id)
+            .bind(new.home_goals)
+            .bind(new.away_goals)
+            .bind(&new.report_json)
+            .bind(&new.digest)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(result)
+    }
+
+    /// Loads the stored result for a fixture.
+    pub async fn load_match_result(
+        &self,
+        world_id: &str,
+        fixture_id: &str,
+    ) -> Result<Option<MatchResult>, DbError> {
+        let sql = format!(
+            "SELECT {MATCH_RESULT_COLUMNS} FROM world.match_results
+             WHERE world_id = $1 AND fixture_id = $2"
+        );
+
+        let result = sqlx::query_as::<_, MatchResult>(&sql)
+            .bind(world_id)
+            .bind(fixture_id)
+            .fetch_optional(self.pool())
+            .await?;
+
+        Ok(result)
+    }
+
+    // ── transfers ──────────────────────────────────────────────────────────
+
+    /// Records a transfer into `world.transfers`.
+    pub async fn record_transfer(
+        &self,
+        world_id: &str,
+        new: &NewTransfer,
+    ) -> Result<Transfer, DbError> {
+        let sql = format!(
+            "INSERT INTO world.transfers
+             (world_id, id, season_id, player_id, from_club_id, to_club_id,
+              fee_cents, wage_cents)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             RETURNING {TRANSFER_COLUMNS}"
+        );
+
+        let transfer = sqlx::query_as::<_, Transfer>(&sql)
+            .bind(world_id)
+            .bind(&new.id)
+            .bind(&new.season_id)
+            .bind(&new.player_id)
+            .bind(new.from_club_id.as_deref())
+            .bind(&new.to_club_id)
+            .bind(new.fee_cents)
+            .bind(new.wage_cents)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(transfer)
+    }
+
+    /// Lists a season's transfers, oldest first.
+    pub async fn list_transfers(
+        &self,
+        world_id: &str,
+        season_id: &str,
+    ) -> Result<Vec<Transfer>, DbError> {
+        let sql = format!(
+            "SELECT {TRANSFER_COLUMNS} FROM world.transfers
+             WHERE world_id = $1 AND season_id = $2
+             ORDER BY created_at, id"
+        );
+
+        let transfers = sqlx::query_as::<_, Transfer>(&sql)
+            .bind(world_id)
+            .bind(season_id)
+            .fetch_all(self.pool())
+            .await?;
+
+        Ok(transfers)
+    }
+
+    // ── standings ──────────────────────────────────────────────────────────
+
+    /// Inserts or updates a club's standings row.
+    pub async fn upsert_standing(
+        &self,
+        world_id: &str,
+        new: &NewStanding,
+    ) -> Result<Standing, DbError> {
+        let sql = format!(
+            "INSERT INTO world.standings
+             (world_id, season_id, club_id, played, won, drawn, lost,
+              goals_for, goals_against, points, \"position\")
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+             ON CONFLICT (world_id, season_id, club_id) DO UPDATE
+             SET played = EXCLUDED.played,
+                 won = EXCLUDED.won,
+                 drawn = EXCLUDED.drawn,
+                 lost = EXCLUDED.lost,
+                 goals_for = EXCLUDED.goals_for,
+                 goals_against = EXCLUDED.goals_against,
+                 points = EXCLUDED.points,
+                 \"position\" = EXCLUDED.\"position\"
+             RETURNING {STANDING_COLUMNS}"
+        );
+
+        let standing = sqlx::query_as::<_, Standing>(&sql)
+            .bind(world_id)
+            .bind(&new.season_id)
+            .bind(&new.club_id)
+            .bind(new.played)
+            .bind(new.won)
+            .bind(new.drawn)
+            .bind(new.lost)
+            .bind(new.goals_for)
+            .bind(new.goals_against)
+            .bind(new.points)
+            .bind(new.position)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(standing)
+    }
+
+    /// Lists a season's standings, ordered by table position.
+    pub async fn list_standings(
+        &self,
+        world_id: &str,
+        season_id: &str,
+    ) -> Result<Vec<Standing>, DbError> {
+        let sql = format!(
+            "SELECT {STANDING_COLUMNS} FROM world.standings
+             WHERE world_id = $1 AND season_id = $2
+             ORDER BY \"position\", club_id"
+        );
+
+        let standings = sqlx::query_as::<_, Standing>(&sql)
+            .bind(world_id)
+            .bind(season_id)
+            .fetch_all(self.pool())
+            .await?;
+
+        Ok(standings)
+    }
+
+    // ── player availability ────────────────────────────────────────────────
+
+    /// Inserts or updates a player's availability entry of a given kind.
+    pub async fn set_player_availability(
+        &self,
+        world_id: &str,
+        new: &NewPlayerAvailability,
+    ) -> Result<PlayerAvailability, DbError> {
+        let id = ulid::Ulid::new().to_string();
+
+        let sql = format!(
+            "INSERT INTO world.player_availability
+             (world_id, id, player_id, kind, reason, matches_remaining)
+             VALUES ($1, $2, $3, $4, $5, $6)
+             ON CONFLICT (world_id, player_id, kind) DO UPDATE
+             SET reason = EXCLUDED.reason,
+                 matches_remaining = EXCLUDED.matches_remaining
+             RETURNING {AVAILABILITY_COLUMNS}"
+        );
+
+        let availability = sqlx::query_as::<_, PlayerAvailability>(&sql)
+            .bind(world_id)
+            .bind(&id)
+            .bind(&new.player_id)
+            .bind(&new.kind)
+            .bind(&new.reason)
+            .bind(new.matches_remaining)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(availability)
+    }
+
+    /// Lists players at a club who still have matches left on an injury or suspension.
+    pub async fn list_unavailable_players(
+        &self,
+        world_id: &str,
+        club_id: &str,
+    ) -> Result<Vec<UnavailablePlayer>, DbError> {
+        let unavailable = sqlx::query_as::<_, UnavailablePlayer>(
+            "SELECT DISTINCT availability.world_id, availability.player_id,
+                    player.name AS player_name, availability.kind, availability.reason,
+                    availability.matches_remaining
+             FROM world.player_availability availability
+             JOIN world.players player
+               ON player.world_id = availability.world_id
+              AND player.id = availability.player_id
+             JOIN world.contracts contract
+               ON contract.world_id = availability.world_id
+              AND contract.player_id = availability.player_id
+             WHERE availability.world_id = $1
+               AND contract.club_id = $2
+               AND contract.active
+               AND availability.matches_remaining > 0
+             ORDER BY player.name, availability.kind",
+        )
+        .bind(world_id)
+        .bind(club_id)
+        .fetch_all(self.pool())
+        .await?;
+
+        Ok(unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::PgPool;
+
+    const WORLD: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AB";
+    const COMPETITION: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0AD";
+    const CLUB_A: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0C1";
+    const CLUB_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0C2";
+    const PLAYER_A: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0D1";
+    const PLAYER_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0D2";
+    const PLAYER_C: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0D3";
+    const SEASON: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0E1";
+    const FIXTURE_A: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0F1";
+    const FIXTURE_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0F2";
+    const CONTRACT_A: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0G1";
+    const CONTRACT_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0G2";
+    const TRANSFER_A: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0H1";
+    const TRANSFER_B: &str = "01JB7Y6Q3M8ZC4R5T9V2K1X0H2";
+
+    fn date(day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 1, day).unwrap()
+    }
+
+    async fn seed_world(db: &Database) {
+        db.create_world_if_missing(WORLD, "Liga MX").await.unwrap();
+    }
+
+    fn new_club(id: &str, name: &str) -> NewClub {
+        NewClub {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            short_name: name[..3].to_owned(),
+            budget_cents: 10_000_000,
+            wage_budget_cents: 5_000_000,
+            reputation: 50,
+        }
+    }
+
+    fn new_player(id: &str, name: &str, position: &str) -> NewPlayer {
+        NewPlayer {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            birth_date: NaiveDate::from_ymd_opt(2000, 6, 15).unwrap(),
+            position: position.to_owned(),
+            ability: 70,
+            potential: 85,
+        }
+    }
+
+    fn new_contract(
+        id: &str,
+        player_id: &str,
+        club_id: &str,
+        expires_on: NaiveDate,
+        active: bool,
+    ) -> NewContract {
+        NewContract {
+            id: id.to_owned(),
+            player_id: player_id.to_owned(),
+            club_id: club_id.to_owned(),
+            wage_cents: 1_000_000,
+            years_remaining: 2,
+            signed_on: date(1),
+            expires_on,
+            active,
+        }
+    }
+
+    async fn seed_clubs(db: &Database, world: &str) {
+        db.insert_club(world, &new_club(CLUB_A, "Aguilas"))
+            .await
+            .unwrap();
+        db.insert_club(world, &new_club(CLUB_B, "Zorros"))
+            .await
+            .unwrap();
+    }
+
+    async fn seed_season(db: &Database, world: &str) {
+        db.create_season(
+            world,
+            &NewSeason {
+                id: SEASON.to_owned(),
+                competition_id: COMPETITION.to_owned(),
+                edition_id: None,
+                name: "Apertura 2026".to_owned(),
+                status: "scheduled".to_owned(),
+                seed: 42,
+                starts_on: date(1),
+                ends_on: NaiveDate::from_ymd_opt(2026, 5, 31).unwrap(),
+            },
+        )
+        .await
+        .unwrap();
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn insert_club_and_load_roundtrips(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+
+        let club = db
+            .insert_club(WORLD, &new_club(CLUB_A, "Aguilas"))
+            .await
+            .unwrap();
+        assert_eq!(club.world_id, WORLD);
+        assert_eq!(club.id, CLUB_A);
+        assert_eq!(club.name, "Aguilas");
+        assert_eq!(club.short_name, "Agu");
+        assert_eq!(club.budget_cents, 10_000_000);
+        assert_eq!(club.wage_budget_cents, 5_000_000);
+        assert_eq!(club.reputation, 50);
+
+        let loaded = db.load_club(WORLD, CLUB_A).await.unwrap().unwrap();
+        assert_eq!(loaded.name, "Aguilas");
+
+        assert!(db.load_club(WORLD, CLUB_B).await.unwrap().is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn list_clubs_orders_by_name(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+
+        db.insert_club(WORLD, &new_club(CLUB_B, "Zorros"))
+            .await
+            .unwrap();
+        db.insert_club(WORLD, &new_club(CLUB_A, "Aguilas"))
+            .await
+            .unwrap();
+
+        let clubs = db.list_clubs(WORLD).await.unwrap();
+        let names: Vec<&str> = clubs.iter().map(|club| club.name.as_str()).collect();
+        assert_eq!(names, ["Aguilas", "Zorros"]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn insert_player_and_load_roundtrips(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+
+        let player = db
+            .insert_player(WORLD, &new_player(PLAYER_A, "Memo Ochoa", "goalkeeper"))
+            .await
+            .unwrap();
+        assert_eq!(player.id, PLAYER_A);
+        assert_eq!(player.position, "goalkeeper");
+        assert_eq!(player.ability, 70);
+        assert_eq!(player.potential, 85);
+        assert_eq!(
+            player.birth_date,
+            NaiveDate::from_ymd_opt(2000, 6, 15).unwrap()
+        );
+
+        let loaded = db.load_player(WORLD, PLAYER_A).await.unwrap().unwrap();
+        assert_eq!(loaded.name, "Memo Ochoa");
+
+        assert!(db.load_player(WORLD, PLAYER_B).await.unwrap().is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn list_players_returns_only_active_contracts_at_club(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+
+        db.insert_player(WORLD, &new_player(PLAYER_A, "Ana", "forward"))
+            .await
+            .unwrap();
+        db.insert_player(WORLD, &new_player(PLAYER_B, "Beto", "midfielder"))
+            .await
+            .unwrap();
+        db.insert_player(WORLD, &new_player(PLAYER_C, "Carla", "defender"))
+            .await
+            .unwrap();
+
+        db.insert_contract(
+            WORLD,
+            &new_contract(CONTRACT_A, PLAYER_A, CLUB_A, date(20), true),
+        )
+        .await
+        .unwrap();
+        db.insert_contract(
+            WORLD,
+            &new_contract(CONTRACT_B, PLAYER_B, CLUB_A, date(21), false),
+        )
+        .await
+        .unwrap();
+        db.insert_contract(
+            WORLD,
+            &new_contract(
+                "01JB7Y6Q3M8ZC4R5T9V2K1X0G3",
+                PLAYER_C,
+                CLUB_B,
+                date(22),
+                true,
+            ),
+        )
+        .await
+        .unwrap();
+
+        let players = db.list_players(WORLD, CLUB_A).await.unwrap();
+        assert_eq!(players.len(), 1);
+        assert_eq!(players[0].id, PLAYER_A);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn insert_contract_and_list_orders_by_expiry(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+
+        db.insert_player(WORLD, &new_player(PLAYER_A, "Ana", "forward"))
+            .await
+            .unwrap();
+        db.insert_player(WORLD, &new_player(PLAYER_B, "Beto", "midfielder"))
+            .await
+            .unwrap();
+
+        let later = db
+            .insert_contract(
+                WORLD,
+                &new_contract(CONTRACT_B, PLAYER_B, CLUB_A, date(30), true),
+            )
+            .await
+            .unwrap();
+        assert_eq!(later.club_id, CLUB_A);
+        assert!(later.active);
+
+        db.insert_contract(
+            WORLD,
+            &new_contract(CONTRACT_A, PLAYER_A, CLUB_A, date(10), true),
+        )
+        .await
+        .unwrap();
+
+        let contracts = db.list_contracts(WORLD, CLUB_A).await.unwrap();
+        let ids: Vec<&str> = contracts.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, [CONTRACT_A, CONTRACT_B]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn create_season_and_load_roundtrips(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+
+        let season = db
+            .create_season(
+                WORLD,
+                &NewSeason {
+                    id: SEASON.to_owned(),
+                    competition_id: COMPETITION.to_owned(),
+                    edition_id: None,
+                    name: "Apertura 2026".to_owned(),
+                    status: "scheduled".to_owned(),
+                    seed: 7,
+                    starts_on: date(1),
+                    ends_on: date(31),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(season.id, SEASON);
+        assert_eq!(season.seed, 7);
+        assert!(season.edition_id.is_none());
+
+        let loaded = db.load_season(WORLD, SEASON).await.unwrap().unwrap();
+        assert_eq!(loaded.name, "Apertura 2026");
+        assert_eq!(loaded.starts_on, date(1));
+
+        assert!(db.load_season(WORLD, FIXTURE_A).await.unwrap().is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn list_fixtures_orders_by_round_and_leg(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+        seed_season(&db, WORLD).await;
+
+        let fixture = |id: &str, round: i32, leg: i16, match_date: NaiveDate| NewFixture {
+            id: id.to_owned(),
+            season_id: SEASON.to_owned(),
+            round,
+            leg,
+            home_club_id: CLUB_A.to_owned(),
+            away_club_id: CLUB_B.to_owned(),
+            match_date,
+            status: "scheduled".to_owned(),
+        };
+
+        db.insert_fixture(WORLD, &fixture(FIXTURE_B, 2, 1, date(20)))
+            .await
+            .unwrap();
+        db.insert_fixture(WORLD, &fixture(FIXTURE_A, 1, 1, date(10)))
+            .await
+            .unwrap();
+
+        let fixtures = db.list_fixtures(WORLD, SEASON).await.unwrap();
+        let ids: Vec<&str> = fixtures.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, [FIXTURE_A, FIXTURE_B]);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn record_match_result_upserts(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+        seed_season(&db, WORLD).await;
+
+        db.insert_fixture(
+            WORLD,
+            &NewFixture {
+                id: FIXTURE_A.to_owned(),
+                season_id: SEASON.to_owned(),
+                round: 1,
+                leg: 1,
+                home_club_id: CLUB_A.to_owned(),
+                away_club_id: CLUB_B.to_owned(),
+                match_date: date(10),
+                status: "scheduled".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let first = db
+            .record_match_result(
+                WORLD,
+                &NewMatchResult {
+                    fixture_id: FIXTURE_A.to_owned(),
+                    home_goals: 1,
+                    away_goals: 0,
+                    report_json: serde_json::json!({ "events": [] }),
+                    digest: "digest-1".to_owned(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.home_goals, 1);
+        assert_eq!(first.digest, "digest-1");
+
+        db.record_match_result(
+            WORLD,
+            &NewMatchResult {
+                fixture_id: FIXTURE_A.to_owned(),
+                home_goals: 2,
+                away_goals: 2,
+                report_json: serde_json::json!({ "events": ["goal"] }),
+                digest: "digest-2".to_owned(),
+            },
+        )
+        .await
+        .unwrap();
+
+        let loaded = db
+            .load_match_result(WORLD, FIXTURE_A)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(loaded.home_goals, 2);
+        assert_eq!(loaded.away_goals, 2);
+        assert_eq!(loaded.digest, "digest-2");
+        assert_eq!(loaded.report_json["events"][0].as_str(), Some("goal"));
+
+        assert!(
+            db.load_match_result(WORLD, FIXTURE_B)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn list_transfers_orders_by_creation(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+        seed_season(&db, WORLD).await;
+
+        db.insert_player(WORLD, &new_player(PLAYER_A, "Ana", "forward"))
+            .await
+            .unwrap();
+
+        let transfer = |id: &str| NewTransfer {
+            id: id.to_owned(),
+            season_id: SEASON.to_owned(),
+            player_id: PLAYER_A.to_owned(),
+            from_club_id: None,
+            to_club_id: CLUB_A.to_owned(),
+            fee_cents: 0,
+            wage_cents: 750_000,
+        };
+
+        db.record_transfer(WORLD, &transfer(TRANSFER_A))
+            .await
+            .unwrap();
+        db.record_transfer(WORLD, &transfer(TRANSFER_B))
+            .await
+            .unwrap();
+
+        let transfers = db.list_transfers(WORLD, SEASON).await.unwrap();
+        let ids: Vec<&str> = transfers.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, [TRANSFER_A, TRANSFER_B]);
+        assert!(transfers[0].from_club_id.is_none());
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn upsert_standing_updates_and_orders_by_position(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+        seed_season(&db, WORLD).await;
+
+        let standing = |club: &str, position: i32, points: i32| NewStanding {
+            season_id: SEASON.to_owned(),
+            club_id: club.to_owned(),
+            played: 1,
+            won: points / 3,
+            drawn: 0,
+            lost: 0,
+            goals_for: points,
+            goals_against: 0,
+            points,
+            position,
+        };
+
+        db.upsert_standing(WORLD, &standing(CLUB_A, 3, 0))
+            .await
+            .unwrap();
+        db.upsert_standing(WORLD, &standing(CLUB_B, 2, 3))
+            .await
+            .unwrap();
+
+        let updated = db
+            .upsert_standing(WORLD, &standing(CLUB_A, 1, 3))
+            .await
+            .unwrap();
+        assert_eq!(updated.points, 3);
+        assert_eq!(updated.position, 1);
+
+        let standings = db.list_standings(WORLD, SEASON).await.unwrap();
+        assert_eq!(standings.len(), 2);
+        assert_eq!(standings[0].club_id, CLUB_A);
+        assert_eq!(standings[0].points, 3);
+        assert_eq!(standings[1].club_id, CLUB_B);
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn set_player_availability_upserts_and_lists_unavailable(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+        seed_clubs(&db, WORLD).await;
+
+        db.insert_player(WORLD, &new_player(PLAYER_A, "Ana", "forward"))
+            .await
+            .unwrap();
+        db.insert_contract(
+            WORLD,
+            &new_contract(CONTRACT_A, PLAYER_A, CLUB_A, date(20), true),
+        )
+        .await
+        .unwrap();
+
+        let injury = db
+            .set_player_availability(
+                WORLD,
+                &NewPlayerAvailability {
+                    player_id: PLAYER_A.to_owned(),
+                    kind: "injury".to_owned(),
+                    reason: "hamstring".to_owned(),
+                    matches_remaining: 3,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(injury.kind, "injury");
+        assert_eq!(injury.matches_remaining, 3);
+
+        let unavailable = db.list_unavailable_players(WORLD, CLUB_A).await.unwrap();
+        assert_eq!(unavailable.len(), 1);
+        assert_eq!(unavailable[0].player_name, "Ana");
+        assert_eq!(unavailable[0].reason, "hamstring");
+
+        let recovered = db
+            .set_player_availability(
+                WORLD,
+                &NewPlayerAvailability {
+                    player_id: PLAYER_A.to_owned(),
+                    kind: "injury".to_owned(),
+                    reason: "recovered early".to_owned(),
+                    matches_remaining: 0,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(recovered.matches_remaining, 0);
+        assert_eq!(recovered.id, injury.id);
+        assert!(
+            db.list_unavailable_players(WORLD, CLUB_A)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+
+        let suspension = db
+            .set_player_availability(
+                WORLD,
+                &NewPlayerAvailability {
+                    player_id: PLAYER_A.to_owned(),
+                    kind: "suspension".to_owned(),
+                    reason: "red card".to_owned(),
+                    matches_remaining: 1,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(suspension.kind, "suspension");
+        assert_eq!(suspension.matches_remaining, 1);
+
+        let unavailable = db.list_unavailable_players(WORLD, CLUB_A).await.unwrap();
+        assert_eq!(unavailable.len(), 1);
+        assert_eq!(unavailable[0].kind, "suspension");
+    }
+
+    #[sqlx::test(migrations = "./migrations")]
+    async fn foreign_keys_and_checks_are_enforced(pool: PgPool) {
+        let db = Database::from_pool(pool);
+        seed_world(&db).await;
+
+        // Unknown world violates the FK to control.worlds.
+        let missing_world = "01JB7Y6Q3M8ZC4R5T9V2K1X0ZZ";
+        assert!(
+            db.insert_club(missing_world, &new_club(CLUB_A, "Aguilas"))
+                .await
+                .is_err()
+        );
+
+        // Ability outside 1..=100 is rejected by the CHECK.
+        let mut bad_player = new_player(PLAYER_A, "Ana", "forward");
+        bad_player.ability = 0;
+        assert!(db.insert_player(WORLD, &bad_player).await.is_err());
+
+        // Unknown position is rejected by the CHECK.
+        let bad_position = new_player(PLAYER_B, "Beto", "striker");
+        assert!(db.insert_player(WORLD, &bad_position).await.is_err());
+
+        // A fixture cannot have the same club home and away.
+        seed_clubs(&db, WORLD).await;
+        seed_season(&db, WORLD).await;
+        let err = db
+            .insert_fixture(
+                WORLD,
+                &NewFixture {
+                    id: FIXTURE_A.to_owned(),
+                    season_id: SEASON.to_owned(),
+                    round: 1,
+                    leg: 1,
+                    home_club_id: CLUB_A.to_owned(),
+                    away_club_id: CLUB_A.to_owned(),
+                    match_date: date(10),
+                    status: "scheduled".to_owned(),
+                },
+            )
+            .await;
+        assert!(err.is_err());
+    }
+}

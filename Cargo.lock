@@ -352,6 +352,14 @@ dependencies = [
 [[package]]
 name = "gaffer-catalog"
 version = "0.1.0"
+dependencies = [
+ "gaffer-rules",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "ulid",
+]
 
 [[package]]
 name = "gaffer-core"
@@ -377,6 +385,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaffer-demo"
+version = "0.1.0"
+dependencies = [
+ "gaffer-rules",
+ "gaffer-sim",
+]
+
+[[package]]
 name = "gaffer-rules"
 version = "0.1.0"
 dependencies = [
@@ -397,6 +413,14 @@ dependencies = [
 [[package]]
 name = "gaffer-sim"
 version = "0.1.0"
+dependencies = [
+ "rand 0.9.5",
+ "rand_chacha 0.9.0",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+]
 
 [[package]]
 name = "gaffer-state"

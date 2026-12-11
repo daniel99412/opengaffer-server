@@ -1,0 +1,972 @@
+[
+  {
+    "id": "01KDVDNA000ANKPN6S200001RF",
+    "club_id": "01KDVDNA00PPN74K7JF400000E",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Toros del Desierto Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA000BD0P4X3G40000XR",
+    "club_id": "01KDVDNA00DVKHVG49SG000009",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Titanes Rojos Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA000QKMQ8FBG80000T4",
+    "club_id": "01KDVDNA00V9J353HS40000008",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Águilas del Valle Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00169F9ZHCMC0001A5",
+    "club_id": "01KDVDNA00589A13MEJW00000B",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Volcanes Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA0019AZ8S2TVC000337",
+    "club_id": "01KDVDNA00GRXRN109M000000Q",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Arrecifes",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA001D7A99CX3G00031A",
+    "club_id": "01KDVDNA005Y4320NCYR00000P",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Cimarrones de la Sierra",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00244W7E6AJM00004R",
+    "club_id": "01KDVDNA00NQ6P7CYV7C000004",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Atlético Aurora Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00290AJGPKVR0003GJ",
+    "club_id": "01KDVDNA009CH1T2K78000000Y",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Zorros Plateados",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA002BVKWVQBVC0001K4",
+    "club_id": "01KDVDNA001CNV4VR62R00000D",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Soles de Oriente Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA002T9G7SAGF400006F",
+    "club_id": "01KDVDNA00PJXVKHEM6G000005",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Deportivo Halcones del Norte",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA0045DMPFZ7B00003P9",
+    "club_id": "01KDVDNA00F7AAJXY5BC000011",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Escualos",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA004PTW3A7BC4000235",
+    "club_id": "01KDVDNA0091X9AHPRZ800000G",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Rayos del Norte Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA004WHHWDD0MM0001PJ",
+    "club_id": "01KDVDNA00PPN74K7JF400000E",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Toros del Desierto",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA006JY2XS7BKM0001DS",
+    "club_id": "01KDVDNA00QRQ83XN7F400000C",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Leones del Bajío Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA0070WGG60NA40002ZK",
+    "club_id": "01KDVDNA009V3MCN3W8000000N",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Piratas del Golfo Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA007KVZHDH5D40001XT",
+    "club_id": "01KDVDNA0009PXZYHCHW00000F",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Delfines Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA007S05DRMXDR0002A7",
+    "club_id": "01KDVDNA008P299Z1TTG00000H",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Cóndores Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA0085P4X8B0W00002BY",
+    "club_id": "01KDVDNA00QHS94SQ9CW00000J",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Serpientes de Yucatán",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA008CHZBFHR8800016H",
+    "club_id": "01KDVDNA00589A13MEJW00000B",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Volcanes",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA008JDBP2ZCFW0000A3",
+    "club_id": "01KDVDNA00PJXVKHEM6G000005",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Deportivo Halcones del Norte Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA0095BNWT83ER000014",
+    "club_id": "01KDVDNA00NQ6P7CYV7C000004",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Atlético Aurora",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA009NT1FMS38M0000MS",
+    "club_id": "01KDVDNA00KMKBAKYC60000007",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Marino Azul Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00AEM36VVM3G0002PM",
+    "club_id": "01KDVDNA00E4RPKBYWF000000M",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Flechas de Acero",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00BDE39HCF5800026K",
+    "club_id": "01KDVDNA008P299Z1TTG00000H",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Cóndores",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00BG4M3AEWNC0003JF",
+    "club_id": "01KDVDNA00TNC8VP082G00000Z",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Faros",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00BP6590NJAG000371",
+    "club_id": "01KDVDNA004PJ8G14P3000000S",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Centauros",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00BWMZF6DEPC0001H7",
+    "club_id": "01KDVDNA001CNV4VR62R00000D",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Soles de Oriente",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00C2BCVHNTXW0002T8",
+    "club_id": "01KDVDNA00E4RPKBYWF000000M",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Flechas de Acero Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00CNGQ83DRBW000031",
+    "club_id": "01KDVDNA00NQ6P7CYV7C000004",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Atlético Aurora Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00DHEG49TR940000H5",
+    "club_id": "01KDVDNA00KMKBAKYC60000007",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Marino Azul",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00DPQWHAAGG80000RD",
+    "club_id": "01KDVDNA00V9J353HS40000008",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Águilas del Valle Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00E9F5RVTEPM000116",
+    "club_id": "01KDVDNA00X4WFFMYN6400000A",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Jaguares de la Costa",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00EC60ZKT0J800014T",
+    "club_id": "01KDVDNA00X4WFFMYN6400000A",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Jaguares de la Costa Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00F4YR76JS5M0001T6",
+    "club_id": "01KDVDNA00PPN74K7JF400000E",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Toros del Desierto Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00FKQDWMC2Z00003CR",
+    "club_id": "01KDVDNA00ZTVB5P34BW00000W",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Corceles de Hidalgo",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00FMW3WP3S8G0003AV",
+    "club_id": "01KDVDNA00QPFY18ZCVM00000V",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Panteras",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00FTWM7V86JG0001VX",
+    "club_id": "01KDVDNA0009PXZYHCHW00000F",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Delfines",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00G16S98GTQ80000VV",
+    "club_id": "01KDVDNA00DVKHVG49SG000009",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Titanes Rojos",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00GRE93GGDKG0002K6",
+    "club_id": "01KDVDNA00ZMSA1TBQB800000K",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Lobos Grises Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00H86NVH0NMC0003T3",
+    "club_id": "01KDVDNA000DN8PP2B6M000013",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Tejones",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00HP8GFFN0VW0001BW",
+    "club_id": "01KDVDNA00QRQ83XN7F400000C",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Leones del Bajío",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00K9N5HJ3Z1C0000PG",
+    "club_id": "01KDVDNA00V9J353HS40000008",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Águilas del Valle",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00KFEGV6C2DG0002MX",
+    "club_id": "01KDVDNA00ZMSA1TBQB800000K",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Lobos Grises Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00KYB89PA5XW0002RH",
+    "club_id": "01KDVDNA00E4RPKBYWF000000M",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Flechas de Acero Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00N759HR3RKC0003MC",
+    "club_id": "01KDVDNA00G7DNNKVC70000010",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Gamos del Altiplano",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00NKZ1S5AD9M00038Y",
+    "club_id": "01KDVDNA00ACMFCFDEQW00000T",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Vigías del Pacífico",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00P24DAFYGTW0002VZ",
+    "club_id": "01KDVDNA009V3MCN3W8000000N",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Piratas del Golfo",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00QSQEZRN98R00018E",
+    "club_id": "01KDVDNA00589A13MEJW00000B",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Volcanes Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00RTFVA39EY000008C",
+    "club_id": "01KDVDNA00PJXVKHEM6G000005",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Deportivo Halcones del Norte Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00SBEM5RB9080001FG",
+    "club_id": "01KDVDNA00QRQ83XN7F400000C",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Leones del Bajío Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00SFQJ9RS0VG0001ZH",
+    "club_id": "01KDVDNA0009PXZYHCHW00000F",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Delfines Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00T73XSN91480000DQ",
+    "club_id": "01KDVDNA009J57D74WZ4000006",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Real Cuervos Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00VBKFFERZV8000218",
+    "club_id": "01KDVDNA0091X9AHPRZ800000G",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Rayos del Norte",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00VER24ATE1W0001MV",
+    "club_id": "01KDVDNA001CNV4VR62R00000D",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Soles de Oriente Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00VJK0NTRJ3W000133",
+    "club_id": "01KDVDNA00X4WFFMYN6400000A",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Jaguares de la Costa Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00VPG8RPGDH000028G",
+    "club_id": "01KDVDNA008P299Z1TTG00000H",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Cóndores Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00W3ANZTCCJC0002H9",
+    "club_id": "01KDVDNA00ZMSA1TBQB800000K",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Lobos Grises",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00WJBYZF64SW0000BT",
+    "club_id": "01KDVDNA009J57D74WZ4000006",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002",
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Real Cuervos",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00WTK3DS70B40002DV",
+    "club_id": "01KDVDNA00QHS94SQ9CW00000J",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Serpientes de Yucatán Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00WTR4BB93340002FJ",
+    "club_id": "01KDVDNA00QHS94SQ9CW00000J",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Serpientes de Yucatán Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00X6NYWS1MRM0000ZF",
+    "club_id": "01KDVDNA00DVKHVG49SG000009",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Titanes Rojos Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00X6ZCH4SYKG0000FE",
+    "club_id": "01KDVDNA009J57D74WZ4000006",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Real Cuervos Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00X7G836QKHC0002XW",
+    "club_id": "01KDVDNA009V3MCN3W8000000N",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Piratas del Golfo Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00XBVVKD3AG80003R6",
+    "club_id": "01KDVDNA00KGWASXKBVG000012",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Felinos del Bosque",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00XCKXH5DCRW000354",
+    "club_id": "01KDVDNA00SXTFWX92NR00000R",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Búhos Nocturnos",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00Y6E5PDQWGG00024W",
+    "club_id": "01KDVDNA0091X9AHPRZ800000G",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Rayos del Norte Sub-19",
+    "gender": "male",
+    "age_group": "u19",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00Z1PPESM75W0000K2",
+    "club_id": "01KDVDNA00KMKBAKYC60000007",
+    "competition_ids": [
+      "01KDVDNA00VYJJQVSXD0000002"
+    ],
+    "name": "Club Marino Azul Sub-21",
+    "gender": "male",
+    "age_group": "u21",
+    "tier": 1,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  },
+  {
+    "id": "01KDVDNA00ZNJ935G0B40003EN",
+    "club_id": "01KDVDNA00Y3Q7NVC12M00000X",
+    "competition_ids": [
+      "01KDVDNA00YA1T7PNRT0000003"
+    ],
+    "name": "Club Mantarrayas",
+    "gender": "male",
+    "age_group": "senior",
+    "tier": 2,
+    "active": true,
+    "source": "user_supplied",
+    "confidence": "high"
+  }
+]

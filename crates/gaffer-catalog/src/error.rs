@@ -1,0 +1,34 @@
+//! Errors raised while building or writing a data pack.
+
+use std::io;
+use std::path::PathBuf;
+
+/// Everything that can go wrong while building or writing a data pack.
+#[derive(Debug, thiserror::Error)]
+pub enum CatalogError {
+    /// A filesystem operation failed.
+    #[error("failed to {operation} `{path}`: {source}")]
+    Io {
+        /// Human-readable operation that failed, for example `write file`.
+        operation: &'static str,
+        /// Path the operation was applied to.
+        path: PathBuf,
+        /// Underlying I/O error.
+        #[source]
+        source: io::Error,
+    },
+
+    /// JSON serialisation or deserialisation failed.
+    #[error("json error: {0}")]
+    Json(#[from] serde_json::Error),
+
+    /// A competition rule set did not pass [`gaffer_rules`] validation.
+    #[error("rule set for competition `{competition}` is invalid: {source}")]
+    InvalidRules {
+        /// Slug of the competition whose rule set is invalid.
+        competition: String,
+        /// Validation error reported by the rules engine.
+        #[source]
+        source: gaffer_rules::RuleError,
+    },
+}
