@@ -1,0 +1,526 @@
+//! Read-only game-data requests backed by PostgreSQL.
+//!
+//! The transport calls [`handle`] for every request it does not answer itself.
+//! All queries are runtime `sqlx` queries against the pool exposed by
+//! [`gaffer_db::Database`], so responses stay read-only and stable.
+
+use chrono::{DateTime, Utc};
+use gaffer_db::{Club, Contract, Database, Player, Season};
+use serde_json::{Value, json};
+
+/// Request methods served by this module.
+pub const METHODS: &[&str] = &[
+    "world.list",
+    "season.list",
+    "league.table",
+    "clubs.squad",
+    "transfers.list",
+    "season.summary",
+];
+
+/// Returns whether `name` is a database-backed request method.
+pub fn is_method(name: &str) -> bool {
+    METHODS.contains(&name)
+}
+
+/// An error produced while answering a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RequestError {
+    /// The arguments are missing or malformed.
+    InvalidArgs(String),
+    /// The requested world, season or club does not exist.
+    NotFound(String),
+    /// No database is configured, or the query failed.
+    DatabaseUnavailable(String),
+    /// An unexpected server-side failure.
+    Internal(String),
+}
+
+impl RequestError {
+    /// Stable machine-readable code sent in the response envelope.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::InvalidArgs(_) => "invalid_args",
+            Self::NotFound(_) => "not_found",
+            Self::DatabaseUnavailable(_) => "database_unavailable",
+            Self::Internal(_) => "internal",
+        }
+    }
+
+    /// Human-readable message sent in the response envelope.
+    pub fn message(&self) -> &str {
+        match self {
+            Self::InvalidArgs(message)
+            | Self::NotFound(message)
+            | Self::DatabaseUnavailable(message)
+            | Self::Internal(message) => message,
+        }
+    }
+
+    fn invalid_args(message: impl Into<String>) -> Self {
+        Self::InvalidArgs(message.into())
+    }
+
+    fn not_found(message: impl Into<String>) -> Self {
+        Self::NotFound(message.into())
+    }
+
+    fn unavailable(message: impl Into<String>) -> Self {
+        Self::DatabaseUnavailable(message.into())
+    }
+}
+
+impl From<sqlx::Error> for RequestError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::unavailable(format!("database query failed: {error}"))
+    }
+}
+
+impl From<gaffer_db::DbError> for RequestError {
+    fn from(error: gaffer_db::DbError) -> Self {
+        Self::unavailable(format!("database query failed: {error}"))
+    }
+}
+
+/// Answers a database-backed request.
+///
+/// `db` is `None` when the server started without a usable database; every
+/// method then fails with [`RequestError::DatabaseUnavailable`].
+pub async fn handle(
+    db: Option<&Database>,
+    name: &str,
+    args: &Value,
+) -> Result<Value, RequestError> {
+    let db = db.ok_or_else(|| {
+        RequestError::unavailable(format!("{name} requires a database connection"))
+    })?;
+
+    match name {
+        "world.list" => world_list(db).await,
+        "season.list" => season_list(db, args).await,
+        "league.table" => league_table(db, args).await,
+        "clubs.squad" => clubs_squad(db, args).await,
+        "transfers.list" => transfers_list(db, args).await,
+        "season.summary" => season_summary(db, args).await,
+        other => Err(RequestError::Internal(format!(
+            "request method not routed: {other}"
+        ))),
+    }
+}
+
+// ── handlers ───────────────────────────────────────────────────────────────
+
+async fn world_list(db: &Database) -> Result<Value, RequestError> {
+    let worlds = sqlx::query_as::<_, WorldRow>(
+        "SELECT id, name, status, created_at
+         FROM control.worlds
+         ORDER BY created_at, id",
+    )
+    .fetch_all(db.pool())
+    .await?;
+
+    let worlds: Vec<Value> = worlds
+        .iter()
+        .map(|world| {
+            json!({
+                "id": &world.id,
+                "name": &world.name,
+                "status": &world.status,
+                "created_at": world.created_at,
+            })
+        })
+        .collect();
+
+    Ok(json!({ "worlds": worlds }))
+}
+
+async fn season_list(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    ensure_world(db, &world_id).await?;
+
+    let seasons = sqlx::query_as::<_, Season>(
+        "SELECT world_id, id, competition_id, edition_id, name, status, seed,
+                starts_on, ends_on
+         FROM world.seasons
+         WHERE world_id = $1
+         ORDER BY starts_on, id",
+    )
+    .bind(&world_id)
+    .fetch_all(db.pool())
+    .await?;
+
+    let seasons: Vec<Value> = seasons.iter().map(season_value).collect();
+
+    Ok(json!({ "seasons": seasons }))
+}
+
+async fn league_table(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    let season_id = required_id(args, "season_id")?;
+    ensure_world(db, &world_id).await?;
+    ensure_season(db, &world_id, &season_id).await?;
+
+    let rows = sqlx::query_as::<_, LeagueRow>(
+        "SELECT standing.\"position\" AS position,
+                standing.club_id AS club_id,
+                club.name AS club_name,
+                standing.played AS played,
+                standing.won AS won,
+                standing.drawn AS drawn,
+                standing.lost AS lost,
+                standing.goals_for AS goals_for,
+                standing.goals_against AS goals_against,
+                standing.points AS points
+         FROM world.standings standing
+         JOIN world.clubs club
+           ON club.world_id = standing.world_id
+          AND club.id = standing.club_id
+         WHERE standing.world_id = $1 AND standing.season_id = $2
+         ORDER BY standing.\"position\", standing.club_id",
+    )
+    .bind(&world_id)
+    .bind(&season_id)
+    .fetch_all(db.pool())
+    .await?;
+
+    let rows: Vec<Value> = rows.iter().map(league_row_value).collect();
+
+    Ok(json!({
+        "world_id": world_id,
+        "season_id": season_id,
+        "rows": rows,
+    }))
+}
+
+async fn clubs_squad(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    let club_id = required_id(args, "club_id")?;
+    ensure_world(db, &world_id).await?;
+
+    let club = db
+        .load_club(&world_id, &club_id)
+        .await?
+        .ok_or_else(|| RequestError::not_found(format!("club not found: {club_id}")))?;
+
+    let players = db.list_players(&world_id, &club_id).await?;
+    let contracts: Vec<Contract> = db
+        .list_contracts(&world_id, &club_id)
+        .await?
+        .into_iter()
+        .filter(|contract| contract.active)
+        .collect();
+
+    Ok(json!({
+        "club": club_value(&club),
+        "players": players.iter().map(player_value).collect::<Vec<_>>(),
+        "contracts": contracts.iter().map(contract_value).collect::<Vec<_>>(),
+    }))
+}
+
+async fn transfers_list(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    let season_id = optional_id(args, "season_id")?;
+    ensure_world(db, &world_id).await?;
+    if let Some(season_id) = season_id.as_deref() {
+        ensure_season(db, &world_id, season_id).await?;
+    }
+
+    let transfers = sqlx::query_as::<_, TransferRow>(
+        "SELECT transfer.id AS id,
+                transfer.world_id AS world_id,
+                transfer.season_id AS season_id,
+                transfer.player_id AS player_id,
+                player.name AS player_name,
+                transfer.from_club_id AS from_club_id,
+                from_club.name AS from_club_name,
+                transfer.to_club_id AS to_club_id,
+                to_club.name AS to_club_name,
+                transfer.fee_cents AS fee_cents,
+                transfer.wage_cents AS wage_cents,
+                transfer.created_at AS created_at
+         FROM world.transfers transfer
+         JOIN world.players player
+           ON player.world_id = transfer.world_id
+          AND player.id = transfer.player_id
+         JOIN world.clubs to_club
+           ON to_club.world_id = transfer.world_id
+          AND to_club.id = transfer.to_club_id
+         LEFT JOIN world.clubs from_club
+           ON from_club.world_id = transfer.world_id
+          AND from_club.id = transfer.from_club_id
+         WHERE transfer.world_id = $1
+           AND ($2::text IS NULL OR transfer.season_id = $2)
+         ORDER BY transfer.created_at, transfer.id",
+    )
+    .bind(&world_id)
+    .bind(season_id.as_deref())
+    .fetch_all(db.pool())
+    .await?;
+
+    let transfers: Vec<Value> = transfers
+        .iter()
+        .map(|transfer| {
+            json!({
+                "id": &transfer.id,
+                "world_id": &transfer.world_id,
+                "season_id": &transfer.season_id,
+                "player_id": &transfer.player_id,
+                "player_name": &transfer.player_name,
+                "from_club_id": &transfer.from_club_id,
+                "from_club_name": &transfer.from_club_name,
+                "to_club_id": &transfer.to_club_id,
+                "to_club_name": &transfer.to_club_name,
+                "fee_cents": transfer.fee_cents,
+                "wage_cents": transfer.wage_cents,
+                "created_at": transfer.created_at,
+            })
+        })
+        .collect();
+
+    Ok(json!({ "transfers": transfers }))
+}
+
+async fn season_summary(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    let season_id = required_id(args, "season_id")?;
+    ensure_world(db, &world_id).await?;
+
+    let season = db
+        .load_season(&world_id, &season_id)
+        .await?
+        .ok_or_else(|| RequestError::not_found(format!("season not found: {season_id}")))?;
+
+    let counts = sqlx::query_as::<_, SummaryCounts>(
+        "SELECT
+            (SELECT count(*) FROM world.clubs WHERE world_id = $1) AS clubs,
+            (SELECT count(*) FROM world.players WHERE world_id = $1) AS players,
+            (SELECT count(*) FROM world.fixtures
+              WHERE world_id = $1 AND season_id = $2) AS fixtures,
+            (SELECT count(*) FROM world.standings
+              WHERE world_id = $1 AND season_id = $2) AS standings,
+            (SELECT count(*) FROM world.transfers
+              WHERE world_id = $1 AND season_id = $2) AS transfers,
+            (SELECT count(*)
+               FROM world.match_results result
+               JOIN world.fixtures fixture
+                 ON fixture.world_id = result.world_id
+                AND fixture.id = result.fixture_id
+              WHERE result.world_id = $1 AND fixture.season_id = $2) AS results,
+            (SELECT COALESCE(SUM(result.home_goals + result.away_goals), 0)::bigint
+               FROM world.match_results result
+               JOIN world.fixtures fixture
+                 ON fixture.world_id = result.world_id
+                AND fixture.id = result.fixture_id
+              WHERE result.world_id = $1 AND fixture.season_id = $2) AS total_goals",
+    )
+    .bind(&world_id)
+    .bind(&season_id)
+    .fetch_one(db.pool())
+    .await?;
+
+    let champion = sqlx::query_as::<_, LeagueRow>(
+        "SELECT standing.\"position\" AS position,
+                standing.club_id AS club_id,
+                club.name AS club_name,
+                standing.played AS played,
+                standing.won AS won,
+                standing.drawn AS drawn,
+                standing.lost AS lost,
+                standing.goals_for AS goals_for,
+                standing.goals_against AS goals_against,
+                standing.points AS points
+         FROM world.standings standing
+         JOIN world.clubs club
+           ON club.world_id = standing.world_id
+          AND club.id = standing.club_id
+         WHERE standing.world_id = $1
+           AND standing.season_id = $2
+           AND standing.\"position\" = 1
+         ORDER BY standing.club_id
+         LIMIT 1",
+    )
+    .bind(&world_id)
+    .bind(&season_id)
+    .fetch_optional(db.pool())
+    .await?;
+
+    let champion = match champion {
+        Some(row) => league_row_value(&row),
+        None => Value::Null,
+    };
+
+    Ok(json!({
+        "season": season_value(&season),
+        "champion": champion,
+        "matches_played": counts.results,
+        "total_goals": counts.total_goals,
+        "counts": {
+            "clubs": counts.clubs,
+            "players": counts.players,
+            "fixtures": counts.fixtures,
+            "standings": counts.standings,
+            "transfers": counts.transfers,
+            "results": counts.results,
+        },
+    }))
+}
+
+// ── helpers ────────────────────────────────────────────────────────────────
+
+fn required_id(args: &Value, key: &str) -> Result<String, RequestError> {
+    match args.get(key).and_then(Value::as_str) {
+        Some(value) if !value.trim().is_empty() => Ok(value.to_owned()),
+        _ => Err(RequestError::invalid_args(format!(
+            "`{key}` must be a non-empty string"
+        ))),
+    }
+}
+
+fn optional_id(args: &Value, key: &str) -> Result<Option<String>, RequestError> {
+    match args.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) if !value.trim().is_empty() => Ok(Some(value.clone())),
+        Some(_) => Err(RequestError::invalid_args(format!(
+            "`{key}` must be a non-empty string when present"
+        ))),
+    }
+}
+
+async fn ensure_world(db: &Database, world_id: &str) -> Result<(), RequestError> {
+    let found: Option<String> = sqlx::query_scalar("SELECT id FROM control.worlds WHERE id = $1")
+        .bind(world_id)
+        .fetch_optional(db.pool())
+        .await?;
+
+    found
+        .map(|_| ())
+        .ok_or_else(|| RequestError::not_found(format!("world not found: {world_id}")))
+}
+
+async fn ensure_season(db: &Database, world_id: &str, season_id: &str) -> Result<(), RequestError> {
+    let found = db.load_season(world_id, season_id).await?;
+    found
+        .map(|_| ())
+        .ok_or_else(|| RequestError::not_found(format!("season not found: {season_id}")))
+}
+
+fn season_value(season: &Season) -> Value {
+    json!({
+        "world_id": &season.world_id,
+        "id": &season.id,
+        "competition_id": &season.competition_id,
+        "edition_id": &season.edition_id,
+        "name": &season.name,
+        "status": &season.status,
+        "seed": season.seed,
+        "starts_on": season.starts_on,
+        "ends_on": season.ends_on,
+    })
+}
+
+fn club_value(club: &Club) -> Value {
+    json!({
+        "world_id": &club.world_id,
+        "id": &club.id,
+        "name": &club.name,
+        "short_name": &club.short_name,
+        "budget_cents": club.budget_cents,
+        "wage_budget_cents": club.wage_budget_cents,
+        "reputation": club.reputation,
+        "created_at": club.created_at,
+    })
+}
+
+fn player_value(player: &Player) -> Value {
+    json!({
+        "world_id": &player.world_id,
+        "id": &player.id,
+        "name": &player.name,
+        "birth_date": player.birth_date,
+        "position": &player.position,
+        "ability": player.ability,
+        "potential": player.potential,
+        "created_at": player.created_at,
+    })
+}
+
+fn contract_value(contract: &Contract) -> Value {
+    json!({
+        "world_id": &contract.world_id,
+        "id": &contract.id,
+        "player_id": &contract.player_id,
+        "club_id": &contract.club_id,
+        "wage_cents": contract.wage_cents,
+        "years_remaining": contract.years_remaining,
+        "signed_on": contract.signed_on,
+        "expires_on": contract.expires_on,
+        "active": contract.active,
+    })
+}
+
+fn league_row_value(row: &LeagueRow) -> Value {
+    json!({
+        "position": row.position,
+        "club_id": &row.club_id,
+        "club_name": &row.club_name,
+        "played": row.played,
+        "won": row.won,
+        "drawn": row.drawn,
+        "lost": row.lost,
+        "goals_for": row.goals_for,
+        "goals_against": row.goals_against,
+        "goal_difference": row.goals_for - row.goals_against,
+        "points": row.points,
+    })
+}
+
+// ── row types ──────────────────────────────────────────────────────────────
+
+#[derive(Debug, sqlx::FromRow)]
+struct WorldRow {
+    id: String,
+    name: String,
+    status: String,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct LeagueRow {
+    position: i32,
+    club_id: String,
+    club_name: String,
+    played: i32,
+    won: i32,
+    drawn: i32,
+    lost: i32,
+    goals_for: i32,
+    goals_against: i32,
+    points: i32,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct TransferRow {
+    id: String,
+    world_id: String,
+    season_id: String,
+    player_id: String,
+    player_name: String,
+    from_club_id: Option<String>,
+    from_club_name: Option<String>,
+    to_club_id: String,
+    to_club_name: String,
+    fee_cents: i64,
+    wage_cents: i64,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, sqlx::FromRow)]
+struct SummaryCounts {
+    clubs: i64,
+    players: i64,
+    fixtures: i64,
+    standings: i64,
+    transfers: i64,
+    results: i64,
+    total_goals: i64,
+}
