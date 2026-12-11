@@ -3,6 +3,8 @@
 //! These types are plain data so tests, the CLI and any future consumer can
 //! inspect the demo without touching the in-memory world.
 
+use serde_json::{Value, json};
+
 /// Configuration for a demo run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DemoConfig {
@@ -105,6 +107,67 @@ pub struct CupReport {
     pub ties: Vec<CupTieReport>,
     /// Tournament winner.
     pub champion: Option<String>,
+}
+
+impl CupReport {
+    /// Serialises the bracket into the JSON document persisted in
+    /// `world.season_brackets` and served by `liguilla.bracket`.
+    ///
+    /// Ties are grouped into rounds without reordering them: `Quarter-finals`,
+    /// `Semi-finals` and `Final` keep the bracket order produced by the engine.
+    #[must_use]
+    pub fn to_bracket_json(&self) -> Value {
+        let mut rounds: Vec<(String, Vec<Value>)> = Vec::new();
+
+        for tie in &self.ties {
+            let legs: Vec<Value> = tie
+                .legs
+                .iter()
+                .map(|(home, away)| {
+                    json!({
+                        "home_goals": home,
+                        "away_goals": away,
+                    })
+                })
+                .collect();
+
+            let tie_json = json!({
+                "home": &tie.home,
+                "away": &tie.away,
+                "legs": legs,
+                "aggregate": {
+                    "home": tie.aggregate.0,
+                    "away": tie.aggregate.1,
+                },
+                "penalties": tie.penalties.map(|(home, away)| json!({
+                    "home": home,
+                    "away": away,
+                })),
+                "winner": &tie.winner,
+                "decided_by": &tie.decided_by,
+            });
+
+            match rounds.last_mut() {
+                Some((name, ties)) if *name == tie.round => ties.push(tie_json),
+                _ => rounds.push((tie.round.clone(), vec![tie_json])),
+            }
+        }
+
+        let rounds: Vec<Value> = rounds
+            .into_iter()
+            .map(|(name, ties)| {
+                json!({
+                    "name": name,
+                    "ties": ties,
+                })
+            })
+            .collect();
+
+        json!({
+            "champion": &self.champion,
+            "rounds": rounds,
+        })
+    }
 }
 
 /// Post-window squad summary used to verify the minimums.

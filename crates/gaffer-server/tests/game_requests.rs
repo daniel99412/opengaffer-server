@@ -129,6 +129,41 @@ async fn seed(pool: &PgPool) {
     .unwrap();
 
     sqlx::query(
+        "INSERT INTO world.season_brackets (world_id, season_id, bracket_json, digest)
+         VALUES ($1, $2, $3::jsonb, 'bracket-digest')",
+    )
+    .bind(WORLD)
+    .bind(SEASON)
+    .bind(
+        json!({
+            "champion": "Aguilas",
+            "rounds": [
+                {
+                    "name": "Final",
+                    "ties": [
+                        {
+                            "home": "Aguilas",
+                            "away": "Zorros",
+                            "legs": [
+                                { "home_goals": 2, "away_goals": 0 },
+                                { "home_goals": 1, "away_goals": 1 }
+                            ],
+                            "aggregate": { "home": 3, "away": 1 },
+                            "penalties": null,
+                            "winner": "Aguilas",
+                            "decided_by": "aggregate"
+                        }
+                    ]
+                }
+            ]
+        })
+        .to_string(),
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
         "INSERT INTO world.fixtures
          (world_id, id, season_id, \"round\", leg, home_club_id, away_club_id,
           match_date, status)
@@ -328,6 +363,73 @@ async fn season_summary_reports_champion_goals_and_counts(pool: PgPool) {
     assert_eq!(result["counts"]["standings"], 2);
     assert_eq!(result["counts"]["transfers"], 1);
     assert_eq!(result["counts"]["results"], 2);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn liguilla_bracket_returns_the_stored_bracket(pool: PgPool) {
+    seed(&pool).await;
+
+    let result = result(
+        request(
+            &pool,
+            "liguilla.bracket",
+            json!({ "world_id": WORLD, "season_id": SEASON }),
+        )
+        .await,
+    );
+
+    assert_eq!(result["world_id"], WORLD);
+    assert_eq!(result["season_id"], SEASON);
+    assert_eq!(result["digest"], "bracket-digest");
+    assert!(result["created_at"].is_string());
+
+    let bracket = &result["bracket"];
+    assert_eq!(bracket["champion"], "Aguilas");
+    let rounds = bracket["rounds"].as_array().expect("rounds array");
+    assert_eq!(rounds.len(), 1);
+    assert_eq!(rounds[0]["name"], "Final");
+    let ties = rounds[0]["ties"].as_array().expect("ties array");
+    assert_eq!(ties.len(), 1);
+    assert_eq!(ties[0]["winner"], "Aguilas");
+    assert_eq!(ties[0]["aggregate"]["home"], 3);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn liguilla_bracket_missing_bracket_returns_not_found(pool: PgPool) {
+    seed(&pool).await;
+    let season_without_bracket = "01JB7Y6Q3M8ZC4R5T9V2K1X0ZZ";
+
+    let result = request(
+        &pool,
+        "liguilla.bracket",
+        json!({ "world_id": WORLD, "season_id": season_without_bracket }),
+    )
+    .await;
+    assert_eq!(error_code(result), "not_found");
+}
+
+#[tokio::test]
+async fn liguilla_bracket_without_database_returns_database_unavailable() {
+    let line = json!({
+        "protocol": 0,
+        "id": ID,
+        "type": "request",
+        "body": {
+            "name": "liguilla.bracket",
+            "args": { "world_id": WORLD, "season_id": SEASON }
+        }
+    })
+    .to_string();
+
+    let envelope = handle_line_async(&line, None).await;
+    envelope.validate().expect("response must be valid");
+
+    let body = match envelope.message {
+        Message::Response { body } => body,
+        other => panic!("expected response, got {other:?}"),
+    };
+
+    assert_eq!(error_code(body), "database_unavailable");
 }
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]

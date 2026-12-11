@@ -338,6 +338,32 @@ pub struct NewMatchResult {
     pub digest: String,
 }
 
+/// A season's Liguilla bracket in `world.season_brackets`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SeasonBracket {
+    /// Owning world.
+    pub world_id: String,
+    /// Season the bracket belongs to.
+    pub season_id: String,
+    /// Complete bracket document (rounds, ties, legs, scores, winners).
+    pub bracket_json: Value,
+    /// Content digest of the bracket document.
+    pub digest: String,
+    /// Creation / last-update timestamp.
+    pub created_at: DateTime<Utc>,
+}
+
+/// Input for [`Database::save_season_bracket`].
+#[derive(Debug, Clone)]
+pub struct NewSeasonBracket {
+    /// Season the bracket belongs to.
+    pub season_id: String,
+    /// Complete bracket document.
+    pub bracket_json: Value,
+    /// Content digest of the bracket document.
+    pub digest: String,
+}
+
 /// Input for [`Database::record_transfer`].
 #[derive(Debug, Clone)]
 pub struct NewTransfer {
@@ -421,6 +447,8 @@ const STANDING_COLUMNS: &str = "world_id, season_id, club_id, played, won, drawn
 
 const AVAILABILITY_COLUMNS: &str = "world_id, id, player_id, kind, reason, \
      matches_remaining, created_at";
+
+const SEASON_BRACKET_COLUMNS: &str = "world_id, season_id, bracket_json, digest, created_at";
 
 impl Database {
     // ── clubs ──────────────────────────────────────────────────────────────
@@ -765,6 +793,56 @@ impl Database {
                 entity: "season",
                 id: season_id.to_owned(),
             })
+    }
+
+    // ── brackets ───────────────────────────────────────────────────────────
+
+    /// Inserts or replaces a season's Liguilla bracket.
+    pub async fn save_season_bracket(
+        &self,
+        world_id: &str,
+        new: &NewSeasonBracket,
+    ) -> Result<SeasonBracket, DbError> {
+        let sql = format!(
+            "INSERT INTO world.season_brackets
+             (world_id, season_id, bracket_json, digest)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (world_id, season_id) DO UPDATE
+             SET bracket_json = EXCLUDED.bracket_json,
+                 digest = EXCLUDED.digest,
+                 created_at = now()
+             RETURNING {SEASON_BRACKET_COLUMNS}"
+        );
+
+        let bracket = sqlx::query_as::<_, SeasonBracket>(&sql)
+            .bind(world_id)
+            .bind(&new.season_id)
+            .bind(&new.bracket_json)
+            .bind(&new.digest)
+            .fetch_one(self.pool())
+            .await?;
+
+        Ok(bracket)
+    }
+
+    /// Loads a season's stored Liguilla bracket.
+    pub async fn load_season_bracket(
+        &self,
+        world_id: &str,
+        season_id: &str,
+    ) -> Result<Option<SeasonBracket>, DbError> {
+        let sql = format!(
+            "SELECT {SEASON_BRACKET_COLUMNS} FROM world.season_brackets
+             WHERE world_id = $1 AND season_id = $2"
+        );
+
+        let bracket = sqlx::query_as::<_, SeasonBracket>(&sql)
+            .bind(world_id)
+            .bind(season_id)
+            .fetch_optional(self.pool())
+            .await?;
+
+        Ok(bracket)
     }
 
     // ── fixtures ───────────────────────────────────────────────────────────

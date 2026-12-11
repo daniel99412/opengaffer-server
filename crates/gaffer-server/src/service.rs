@@ -16,6 +16,7 @@ pub const METHODS: &[&str] = &[
     "clubs.squad",
     "transfers.list",
     "season.summary",
+    "liguilla.bracket",
 ];
 
 /// Returns whether `name` is a database-backed request method.
@@ -169,6 +170,7 @@ pub async fn handle(
         "clubs.squad" => clubs_squad(db, args).await,
         "transfers.list" => transfers_list(db, args).await,
         "season.summary" => season_summary(db, args).await,
+        "liguilla.bracket" => liguilla_bracket(db, args).await,
         other => Err(RequestError::Internal(format!(
             "request method not routed: {other}"
         ))),
@@ -429,6 +431,27 @@ async fn season_summary(db: &Database, args: &Value) -> Result<Value, RequestErr
             "transfers": counts.transfers,
             "results": counts.results,
         },
+    }))
+}
+
+async fn liguilla_bracket(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    let season_id = required_id(args, "season_id")?;
+    ensure_world(db, &world_id).await?;
+
+    let bracket = db
+        .load_season_bracket(&world_id, &season_id)
+        .await?
+        .ok_or_else(|| {
+            RequestError::not_found(format!("liguilla bracket not found: {season_id}"))
+        })?;
+
+    Ok(json!({
+        "world_id": &bracket.world_id,
+        "season_id": &bracket.season_id,
+        "bracket": &bracket.bracket_json,
+        "digest": &bracket.digest,
+        "created_at": bracket.created_at,
     }))
 }
 

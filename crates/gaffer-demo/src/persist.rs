@@ -24,7 +24,7 @@ use std::fmt::Write as _;
 use chrono::{Duration, NaiveDate};
 use gaffer_db::{
     Database, NewClub, NewContract, NewFixture, NewMatchResult, NewPlayer, NewPlayerAvailability,
-    NewSeason, NewStanding, NewTransfer,
+    NewSeason, NewSeasonBracket, NewStanding, NewTransfer,
 };
 use gaffer_sim::Position;
 
@@ -229,6 +229,8 @@ pub struct SeasonSummary {
     pub transfers: usize,
     /// Availability rows written (injuries plus suspensions).
     pub availability: usize,
+    /// Liguilla brackets written for the season (`0` or `1`).
+    pub brackets: usize,
     /// New players inserted after the offseason.
     pub players_inserted: usize,
     /// New contracts inserted after the offseason.
@@ -264,6 +266,8 @@ pub struct PersistSummary {
     pub transfers: usize,
     /// Availability rows written across every season.
     pub availability: usize,
+    /// Liguilla brackets written across every season.
+    pub brackets: usize,
     /// AI seats created for the world's clubs.
     pub seats: usize,
     /// Seasons requested for the career.
@@ -296,6 +300,7 @@ impl PersistSummary {
             let _ = writeln!(out, "    standings       {}", season.standings);
             let _ = writeln!(out, "    transfers       {}", season.transfers);
             let _ = writeln!(out, "    availability    {}", season.availability);
+            let _ = writeln!(out, "    brackets        {}", season.brackets);
             let offseason = season.players_inserted
                 + season.contracts_inserted
                 + season.player_updates
@@ -315,8 +320,13 @@ impl PersistSummary {
         }
         let _ = writeln!(
             out,
-            "  totals          fixtures {}, results {}, standings {}, transfers {}, availability {}",
-            self.fixtures, self.match_results, self.standings, self.transfers, self.availability
+            "  totals          fixtures {}, results {}, standings {}, transfers {}, availability {}, brackets {}",
+            self.fixtures,
+            self.match_results,
+            self.standings,
+            self.transfers,
+            self.availability,
+            self.brackets
         );
         let _ = writeln!(out, "verify with:");
         let _ = writeln!(
@@ -768,6 +778,21 @@ impl<'a> Persister<'a> {
             )
             .await?;
 
+        let bracket_json = report.cup.to_bracket_json();
+        let canonical = serde_json::to_string(&bracket_json).map_err(|error| {
+            DemoError::Persistence(format!("cannot serialise season bracket: {error}"))
+        })?;
+        self.db
+            .save_season_bracket(
+                &self.world_id,
+                &NewSeasonBracket {
+                    season_id: season_id.clone(),
+                    bracket_json,
+                    digest: format!("{:016x}", hash_str(&canonical)),
+                },
+            )
+            .await?;
+
         let max_league_round = matches
             .iter()
             .filter(|matched| matched.round < 100)
@@ -934,6 +959,7 @@ impl<'a> Persister<'a> {
             standings: standing_count,
             transfers: transfer_count,
             availability: availability.len(),
+            brackets: 1,
             players_inserted: 0,
             contracts_inserted: 0,
             player_updates: 0,
@@ -958,6 +984,7 @@ impl<'a> Persister<'a> {
             standings: seasons.iter().map(|season| season.standings).sum(),
             transfers: seasons.iter().map(|season| season.transfers).sum(),
             availability: seasons.iter().map(|season| season.availability).sum(),
+            brackets: seasons.iter().map(|season| season.brackets).sum(),
             seats,
             planned_seasons: planned,
             persisted_seasons: seasons.len(),
