@@ -5,6 +5,7 @@ use gaffer_rules::{
 };
 use gaffer_sim::{CardKind, MatchInput, TeamSide, simulate};
 
+use crate::artifact::PlayedMatch;
 use crate::error::DemoError;
 use crate::model::TableLine;
 use crate::rng::mix_seed;
@@ -18,6 +19,8 @@ pub(crate) struct LeagueOutcome {
     pub(crate) top_eight: Vec<TeamId>,
     /// Fixtures played.
     pub(crate) matches: usize,
+    /// Every played fixture with its engine report, in playing order.
+    pub(crate) played: Vec<PlayedMatch>,
     /// Goals scored.
     pub(crate) goals: u32,
     /// Yellow cards.
@@ -42,6 +45,7 @@ pub(crate) fn play_league(
     let fixtures = round_robin(&teams, Legs::Single)?;
 
     let mut results = Vec::with_capacity(fixtures.len());
+    let mut played = Vec::with_capacity(fixtures.len());
     let mut goals = 0u32;
     let mut yellow_cards = 0u32;
     let mut red_cards = 0u32;
@@ -61,6 +65,14 @@ pub(crate) fn play_league(
             seed: mix_seed(seed, 0x1000_0000 + index as u64),
         };
         let report = simulate(&input)?;
+
+        played.push(PlayedMatch {
+            round: i32::try_from(fixture.round).unwrap_or(i32::MAX),
+            leg: i16::from(fixture.leg),
+            home_club: fixture.home.to_string(),
+            away_club: fixture.away.to_string(),
+            report: report.clone(),
+        });
 
         results.push(MatchResult {
             home: fixture.home.clone(),
@@ -129,6 +141,7 @@ pub(crate) fn play_league(
         table,
         top_eight,
         matches: fixtures.len(),
+        played,
         goals,
         yellow_cards,
         red_cards,

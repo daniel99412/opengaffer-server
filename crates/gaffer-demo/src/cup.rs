@@ -6,18 +6,20 @@ use gaffer_rules::{
 };
 use gaffer_sim::{MatchInput, MatchReport, TeamSide, simulate};
 
+use crate::artifact::PlayedMatch;
 use crate::error::DemoError;
 use crate::model::{CupReport, CupTieReport};
 use crate::rng::{Rng, mix_seed};
 use crate::world::World;
 
-/// Builds and plays the Liguilla, returning the report and match count.
+/// Builds and plays the Liguilla, returning the report, match count and
+/// per-match artifacts.
 pub(crate) fn play_cup(
     world: &mut World,
     seed: u64,
     qualifiers: &[TeamId],
     tally: &mut [u32],
-) -> Result<(CupReport, usize), DemoError> {
+) -> Result<(CupReport, usize, Vec<PlayedMatch>), DemoError> {
     let bracket = knockout_bracket(qualifiers, Legs::Double, 0, Seeding::Standard)?;
     let mut winners: Vec<Option<TeamId>> = vec![None; bracket.tie_count()];
     let rules = AggregateRules {
@@ -28,8 +30,9 @@ pub(crate) fn play_cup(
 
     let mut ties = Vec::new();
     let mut matches = 0usize;
+    let mut played = Vec::new();
 
-    for round in &bracket.rounds {
+    for (round_index, round) in bracket.rounds.iter().enumerate() {
         let label = round_label(round.ties.len());
         for tie in &round.ties {
             let home_id = resolve_side(&tie.home, &winners)?;
@@ -45,6 +48,24 @@ pub(crate) fn play_cup(
             let first_leg = play_match(world, home_club, away_club, seed, base_salt, tally)?;
             let second_leg = play_match(world, away_club, home_club, seed, base_salt + 1, tally)?;
             matches += 2;
+
+            // Liguilla rounds are offset past the league matchdays so the
+            // persisted fixture list keeps a stable, non-overlapping ordering.
+            let round_number = 100 + i32::try_from(round_index).unwrap_or(i32::MAX);
+            played.push(PlayedMatch {
+                round: round_number,
+                leg: 1,
+                home_club: home_id.to_string(),
+                away_club: away_id.to_string(),
+                report: first_leg.clone(),
+            });
+            played.push(PlayedMatch {
+                round: round_number,
+                leg: 2,
+                home_club: away_id.to_string(),
+                away_club: home_id.to_string(),
+                report: second_leg.clone(),
+            });
 
             let first = MatchResult {
                 home: home_id.clone(),
@@ -104,7 +125,7 @@ pub(crate) fn play_cup(
         .and_then(|tie| winners[tie.index].clone())
         .map(|team| club_name(world, team.as_str()));
 
-    Ok((CupReport { ties, champion }, matches))
+    Ok((CupReport { ties, champion }, matches, played))
 }
 
 fn play_match(

@@ -16,11 +16,13 @@
 
 use std::fmt::Write;
 
+mod artifact;
 mod cup;
 mod error;
 mod league;
 mod market;
 mod model;
+mod persist;
 mod report;
 mod rng;
 mod world;
@@ -30,8 +32,10 @@ pub use model::{
     ClubSummary, CupReport, CupTieReport, DemoConfig, ScorerLine, SeasonReport, TableLine,
     TransferRecord,
 };
+pub use persist::{PersistSummary, persist_season};
 pub use report::render;
 
+use artifact::SeasonArtifacts;
 use gaffer_sim::Position;
 
 /// Minimum number of clubs that still makes a top-eight Liguilla possible.
@@ -44,6 +48,14 @@ const MIN_CLUBS: usize = 8;
 /// Returns [`DemoError`] when the club count is outside `8..=20` or when the
 /// rules or match engines reject generated input.
 pub fn run_demo(config: DemoConfig) -> Result<SeasonReport, DemoError> {
+    Ok(play(config)?.report)
+}
+
+/// Plays the season and keeps the in-memory world plus per-match artifacts.
+///
+/// The report is rendered for humans; the extra artifacts are what
+/// [`persist_season`] needs to write the same season to PostgreSQL.
+pub(crate) fn play(config: DemoConfig) -> Result<SeasonArtifacts, DemoError> {
     if config.clubs < MIN_CLUBS {
         return Err(DemoError::InvalidConfig(format!(
             "at least {MIN_CLUBS} clubs are required for a top-eight Liguilla"
@@ -57,11 +69,12 @@ pub fn run_demo(config: DemoConfig) -> Result<SeasonReport, DemoError> {
     }
 
     let mut world = world::World::generate(config.seed, config.clubs);
-    let transfers = market::run_transfer_window(&mut world, config.seed);
+    let (transfers, transfer_moves) = market::run_transfer_window(&mut world, config.seed);
 
     let mut tally = vec![0u32; world.players.len()];
     let league = league::play_league(&mut world, config.seed, &mut tally)?;
-    let (cup, cup_matches) = cup::play_cup(&mut world, config.seed, &league.top_eight, &mut tally)?;
+    let (cup, cup_matches, cup_played) =
+        cup::play_cup(&mut world, config.seed, &league.top_eight, &mut tally)?;
 
     let top_scorers = top_scorers(&world, &tally);
     let club_summaries = club_summaries(&world);
@@ -86,7 +99,15 @@ pub fn run_demo(config: DemoConfig) -> Result<SeasonReport, DemoError> {
     };
     report.digest = season_digest(&report);
 
-    Ok(report)
+    let mut matches = league.played;
+    matches.extend(cup_played);
+
+    Ok(SeasonArtifacts {
+        report,
+        world,
+        matches,
+        transfers: transfer_moves,
+    })
 }
 
 /// Stable 64-bit FNV-1a digest of the season's results, as 16 hex digits.

@@ -2,18 +2,52 @@
 
 use std::process::ExitCode;
 
-use gaffer_demo::{DemoConfig, render, run_demo};
+use gaffer_db::Database;
+use gaffer_demo::{DemoConfig, persist_season, render, run_demo};
+
+/// Parsed command line.
+struct Cli {
+    /// Season generation settings.
+    config: DemoConfig,
+    /// Write the played season into PostgreSQL instead of only printing it.
+    persist: bool,
+    /// Optional existing world id to persist into.
+    world_id: Option<String>,
+}
 
 fn main() -> ExitCode {
-    let config = match parse_args() {
-        Ok(config) => config,
+    let cli = match parse_args() {
+        Ok(cli) => cli,
         Err(reason) => {
             eprintln!("gaffer-demo: {reason}");
-            eprintln!("usage: gaffer-demo [--seed N] [--clubs N]");
+            eprintln!("usage: gaffer-demo [--seed N] [--clubs N] [--persist [--world-id ID]]");
             return ExitCode::from(2);
         }
     };
 
+    let runtime = match tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("gaffer-demo: cannot start async runtime: {error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    runtime.block_on(run(cli))
+}
+
+async fn run(cli: Cli) -> ExitCode {
+    if cli.persist {
+        persist(cli).await
+    } else {
+        render_only(cli.config)
+    }
+}
+
+fn render_only(config: DemoConfig) -> ExitCode {
     match run_demo(config) {
         Ok(report) => {
             print!("{}", render(&report));
@@ -26,33 +60,71 @@ fn main() -> ExitCode {
     }
 }
 
-fn parse_args() -> Result<DemoConfig, String> {
-    let mut config = DemoConfig::default();
+async fn persist(cli: Cli) -> ExitCode {
+    let database = match Database::connect_from_env().await {
+        Ok(database) => database,
+        Err(error) => {
+            eprintln!("gaffer-demo: {error}");
+            return ExitCode::from(1);
+        }
+    };
+
+    match persist_season(&database, cli.config, cli.world_id).await {
+        Ok(summary) => {
+            print!("{}", summary.render());
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("gaffer-demo: {error}");
+            ExitCode::from(1)
+        }
+    }
+}
+
+fn parse_args() -> Result<Cli, String> {
+    let mut cli = Cli {
+        config: DemoConfig::default(),
+        persist: false,
+        world_id: None,
+    };
     let mut args = std::env::args().skip(1);
 
     while let Some(argument) = args.next() {
         match argument.as_str() {
             "--seed" => {
                 let value = args.next().ok_or("--seed needs a value")?;
-                config.seed = value
+                cli.config.seed = value
                     .parse()
                     .map_err(|_| format!("invalid seed `{value}`"))?;
             }
             "--clubs" => {
                 let value = args.next().ok_or("--clubs needs a value")?;
-                config.clubs = value
+                cli.config.clubs = value
                     .parse()
                     .map_err(|_| format!("invalid club count `{value}`"))?;
             }
+            "--persist" => cli.persist = true,
+            "--world-id" => {
+                let value = args.next().ok_or("--world-id needs a value")?;
+                cli.world_id = Some(value);
+            }
             "--help" | "-h" => {
-                println!("usage: gaffer-demo [--seed N] [--clubs N]");
-                println!("  --seed N    master seed (default 42)");
-                println!("  --clubs N   number of clubs, 8..=20 (default 18)");
+                println!("usage: gaffer-demo [--seed N] [--clubs N] [--persist [--world-id ID]]");
+                println!("  --seed N       master seed (default 42)");
+                println!("  --clubs N      number of clubs, 8..=20 (default 18)");
+                println!("  --persist      play the season and write it into PostgreSQL");
+                println!(
+                    "  --world-id ID  reuse an existing 26-character world id (needs --persist)"
+                );
                 std::process::exit(0);
             }
             other => return Err(format!("unknown argument `{other}`")),
         }
     }
 
-    Ok(config)
+    if cli.world_id.is_some() && !cli.persist {
+        return Err("--world-id requires --persist".to_owned());
+    }
+
+    Ok(cli)
 }

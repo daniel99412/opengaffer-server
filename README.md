@@ -87,7 +87,10 @@ cargo run -p gaffer-server -- --transport=stdio
 cargo run -p gaffer-demo
 cargo run -p gaffer-demo -- --seed 7
 
-# Tests
+# Play it and persist the whole season to PostgreSQL
+cargo run -p gaffer-demo -- --persist
+
+# Tests (gaffer-db and gaffer-demo need DATABASE_URL)
 cargo test --workspace
 
 # Formatting and lints
