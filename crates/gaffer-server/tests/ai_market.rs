@@ -654,6 +654,83 @@ async fn non_host_token_is_rejected(pool: PgPool) {
     assert_eq!(error_code(body), "lease_held");
 }
 
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn fresh_catalog_world_market_uses_catalog_wages_and_stays_under_the_ceiling(pool: PgPool) {
+    // A fresh catalog world only has the 25% wage headroom `world.create`
+    // guarantees, yet the AI market must still find legal moves and pay the
+    // catalog senior scale (`ability² * 800_000` cents), not the old demo scale.
+    const CENTS_PER_ABILITY_SQUARED: i64 = 800_000;
+
+    let (_session_id, token) = login(&pool, "Memo", "caballo-verde-1").await;
+    let created = result(
+        request(
+            &pool,
+            "world.create",
+            json!({ "name": "Mercado catalogado", "seed": 7, "token": &token }),
+        )
+        .await,
+    );
+    let world_id = created["world_id"].as_str().expect("world_id").to_owned();
+    let season_id = created["season_id"].as_str().expect("season_id").to_owned();
+
+    let body = result(
+        request(
+            &pool,
+            "world.ai_market",
+            json!({ "world_id": &world_id, "season_id": &season_id, "token": &token }),
+        )
+        .await,
+    );
+    let moves = body["moves"].as_array().expect("moves array");
+    assert!(
+        !moves.is_empty(),
+        "a fresh catalog world must still allow AI moves, got {body:?}"
+    );
+
+    for movement in moves {
+        let player_id = movement["player_id"].as_str().expect("player_id");
+        let club_id = movement["club_id"].as_str().expect("club_id");
+
+        let (ability, wage): (i16, i64) = sqlx::query_as(
+            "SELECT player.ability, contract.wage_cents
+             FROM world.contracts contract
+             JOIN world.players player
+               ON player.world_id = contract.world_id
+              AND player.id = contract.player_id
+             WHERE contract.world_id = $1 AND contract.player_id = $2 AND contract.active",
+        )
+        .bind(&world_id)
+        .bind(player_id)
+        .fetch_one(&pool)
+        .await
+        .expect("the moved player keeps an active contract");
+
+        let expected = i64::from(ability) * i64::from(ability) * CENTS_PER_ABILITY_SQUARED;
+        assert_eq!(
+            wage, expected,
+            "{player_id} (ability {ability}) signed off the catalog wage scale"
+        );
+
+        let (bill, ceiling): (i64, i64) = sqlx::query_as(
+            "SELECT COALESCE(SUM(contract.wage_cents), 0)::bigint,
+                    (SELECT wage_budget_cents FROM world.clubs
+                     WHERE world_id = $1 AND id = $2)
+             FROM world.contracts contract
+             WHERE contract.world_id = $1 AND contract.club_id = $2 AND contract.active",
+        )
+        .bind(&world_id)
+        .bind(club_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+        assert!(
+            bill <= ceiling,
+            "buyer {club_id} ended at wage bill {bill} over its ceiling {ceiling}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn ai_market_without_database_returns_database_unavailable() {
     let line = json!({

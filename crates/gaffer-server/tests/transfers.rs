@@ -623,6 +623,134 @@ async fn unknown_player_or_club_is_not_found(pool: PgPool) {
     assert_eq!(code, "not_found");
 }
 
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn catalog_signing_uses_the_senior_wage_scale(pool: PgPool) {
+    // A fresh catalog world ships senior wages at `ability² * 8_000` pesos, i.e.
+    // `ability² * 800_000` cents. A signing must land on that same scale instead
+    // of the old demo scale (which was ~132x cheaper) and must respect the
+    // buyer's wage ceiling.
+    const CENTS_PER_ABILITY_SQUARED: i64 = 800_000;
+
+    let (_session, token) = login(&pool, "Memo", "caballo-verde-1").await;
+    let created = result(
+        request(
+            &pool,
+            "world.create",
+            json!({ "name": "Mercado catalogado", "seed": 7, "token": &token }),
+        )
+        .await,
+    );
+    let world_id = created["world_id"].as_str().expect("world_id").to_owned();
+
+    let club: String =
+        sqlx::query_scalar("SELECT id FROM world.clubs WHERE world_id = $1 ORDER BY id LIMIT 1")
+            .bind(&world_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+    // The buyer's strongest incumbent: the harshest wage the new deal could
+    // exceed. Its wage is the catalog senior wage for its ability.
+    let (incumbent_id, ability, incumbent_wage, position): (String, i16, i64, String) =
+        sqlx::query_as(
+            "SELECT player.id, player.ability, contract.wage_cents, player.\"position\"
+             FROM world.players player
+             JOIN world.contracts contract
+               ON contract.world_id = player.world_id
+              AND contract.player_id = player.id
+             WHERE player.world_id = $1 AND contract.club_id = $2 AND contract.active
+             ORDER BY player.ability DESC, player.id
+             LIMIT 1",
+        )
+        .bind(&world_id)
+        .bind(&club)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    let market_wage = i64::from(ability) * i64::from(ability) * CENTS_PER_ABILITY_SQUARED;
+    assert_eq!(
+        incumbent_wage, market_wage,
+        "incumbent {incumbent_id} is not on the catalog senior wage scale"
+    );
+
+    let wage_bill_before: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(wage_cents), 0)::bigint FROM world.contracts
+         WHERE world_id = $1 AND club_id = $2 AND active",
+    )
+    .bind(&world_id)
+    .bind(&club)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let wage_budget: i64 = sqlx::query_scalar(
+        "SELECT wage_budget_cents FROM world.clubs WHERE world_id = $1 AND id = $2",
+    )
+    .bind(&world_id)
+    .bind(&club)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    // A free agent with the same ability as the incumbent: the market wage is
+    // a fair deal, not a 100x discount.
+    let free_agent = ulid::Ulid::new().to_string();
+    let db = Database::from_pool(pool.clone());
+    db.insert_player(
+        &world_id,
+        &NewPlayer {
+            id: free_agent.clone(),
+            name: "Agente de escala".to_owned(),
+            birth_date: date(1),
+            position,
+            ability,
+            potential: ability,
+        },
+    )
+    .await
+    .unwrap();
+
+    let body = result(
+        request(
+            &pool,
+            "transfers.sign",
+            json!({
+                "world_id": &world_id,
+                "player_id": &free_agent,
+                "to_club_id": &club,
+                "fee_cents": 0,
+                "wage_cents": market_wage,
+                "years": 3,
+                "token": &token,
+            }),
+        )
+        .await,
+    );
+
+    let signed_wage = body["contract"]["wage_cents"].as_i64().expect("wage_cents");
+    assert_eq!(signed_wage, market_wage);
+    assert!(
+        signed_wage * 2 >= incumbent_wage && incumbent_wage * 2 >= signed_wage,
+        "signed wage {signed_wage} is not within 2x of incumbent wage {incumbent_wage}"
+    );
+
+    let wage_bill_after: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(wage_cents), 0)::bigint FROM world.contracts
+         WHERE world_id = $1 AND club_id = $2 AND active",
+    )
+    .bind(&world_id)
+    .bind(&club)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(wage_bill_after, wage_bill_before + market_wage);
+    assert!(
+        wage_bill_after <= wage_budget,
+        "buyer wage bill {wage_bill_after} exceeds its ceiling {wage_budget}"
+    );
+}
+
 #[tokio::test]
 async fn signing_without_database_returns_database_unavailable() {
     let line = json!({

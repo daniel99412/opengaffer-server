@@ -23,8 +23,25 @@ pub(crate) const MIN_KEEPERS: usize = 2;
 pub(crate) const MAX_YEARS: i64 = 5;
 
 /// Durable money is stored in cents; the demo's market helpers reason in
-/// thousands, so this is the conversion factor.
+/// thousands, so this is the conversion factor. Only the transfer fee keeps
+/// using the demo scale; wages were realigned with the catalog (see
+/// [`wage_cents_for`]).
 const THOUSANDS_TO_CENTS: i64 = 100_000;
+
+/// Senior wage coefficient, in cents per squared ability point.
+///
+/// The catalog ships senior wages as `ability² * 8_000` pesos and `world.create`
+/// stores those pesos as cents (×100), so the live scale is
+/// `ability² * 800_000` cents. This is the same unit as
+/// `world.contracts.wage_cents` and every club's `wage_budget_cents`.
+const WAGE_CENTS_PER_ABILITY_SQUARED: i64 = 800_000;
+
+/// Ability floor for the wage curve.
+///
+/// The catalog's senior squads never ship below this, so it also keeps the
+/// formula sane for degenerate inputs: an ability of 40 or less still earns the
+/// ability-40 wage instead of collapsing toward zero.
+const MIN_WAGE_ABILITY: i16 = 40;
 
 /// One validated signing, already resolved to concrete ids and terms.
 pub(crate) struct SigningRequest<'a> {
@@ -370,15 +387,24 @@ pub(crate) async fn ensure_world(db: &Database, world_id: &str) -> Result<(), Re
 
 /// Deterministic wage for a player ability, in cents.
 ///
-/// Mirrors the demo market's `wage_for` (thousands) scaled to cents.
+/// Aligned with the catalog's senior wage scale: `ability² * 800_000` cents,
+/// which is `world.create`'s `ability² * 8_000` pesos converted to cents. The
+/// ability is floored at [`MIN_WAGE_ABILITY`] so low or degenerate inputs never
+/// produce a near-zero wage. Deterministic and independent of the player id.
 pub(crate) fn wage_cents_for(ability: i16) -> i64 {
-    let above = i64::from(ability.saturating_sub(40));
-    (100 + above * above / 4).saturating_mul(THOUSANDS_TO_CENTS)
+    let ability = i64::from(ability.max(MIN_WAGE_ABILITY));
+    ability
+        .saturating_mul(ability)
+        .saturating_mul(WAGE_CENTS_PER_ABILITY_SQUARED)
 }
 
 /// Deterministic asking price for a contracted player, in cents.
 ///
-/// Mirrors the demo market's quadratic asking price (thousands) scaled to cents.
+/// This is the transfer fee, not a wage: it keeps the demo market's quadratic
+/// curve above ability 40, `ability² * 8.8` thousands, scaled to cents by
+/// [`THOUSANDS_TO_CENTS`]. Fees stay in cents (the same money unit as budgets)
+/// but are intentionally not derived from [`wage_cents_for`]; the two scales are
+/// independent by design.
 pub(crate) fn asking_price_cents(ability: i16) -> i64 {
     let above = i64::from(ability.saturating_sub(40));
     (above * above * 8 * 11 / 10).saturating_mul(THOUSANDS_TO_CENTS)
