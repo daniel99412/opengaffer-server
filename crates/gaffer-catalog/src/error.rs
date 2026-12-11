@@ -18,6 +18,20 @@ pub enum CatalogError {
         source: io::Error,
     },
 
+    /// A file or directory of the data pack does not exist.
+    #[error("catalog file not found: `{path}`")]
+    MissingFile {
+        /// Path that could not be found.
+        path: PathBuf,
+    },
+
+    /// The pack on disk is incomplete or inconsistent.
+    #[error("invalid data pack: {reason}")]
+    InvalidPack {
+        /// Human-readable description of the inconsistency.
+        reason: String,
+    },
+
     /// JSON serialisation or deserialisation failed.
     #[error("json error: {0}")]
     Json(#[from] serde_json::Error),

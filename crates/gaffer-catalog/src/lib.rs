@@ -2,8 +2,9 @@
 //!
 //! The crate currently ships a deterministic demo builder: [`build_demo_pack`]
 //! produces a self-contained, fictional Mexico data pack (Liga MX, Copa MX and
-//! the Sub-21/Sub-19 mirror teams) and [`write_demo_pack`] serialises it as
-//! pretty JSON under `catalog/seed/`.
+//! the Sub-21/Sub-19 mirror teams), [`write_demo_pack`] serialises it as pretty
+//! JSON under `catalog/seed/`, and [`load_data_pack`] reads that layout back
+//! into a validated [`DataPack`].
 //!
 //! The same types are meant to feed the PostgreSQL catalog later, so every
 //! derived row keeps its provenance (`source`, `method`, `confidence`) and every
@@ -17,12 +18,14 @@
 
 mod error;
 mod generate;
+mod load;
 mod model;
 mod util;
 mod write;
 
 pub use error::CatalogError;
 pub use generate::{DEFAULT_SEED, build_demo_pack};
+pub use load::load_data_pack;
 pub use model::*;
 pub use write::write_demo_pack;
 

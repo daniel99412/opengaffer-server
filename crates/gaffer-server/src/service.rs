@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 /// Request methods served by this module.
 pub const METHODS: &[&str] = &[
     "world.list",
+    "world.create",
     "season.list",
     "league.table",
     "clubs.squad",
@@ -22,6 +23,7 @@ pub const METHODS: &[&str] = &[
 /// Returns whether `name` is a database-backed request method.
 pub fn is_method(name: &str) -> bool {
     METHODS.contains(&name)
+        || crate::world_create::is_method(name)
         || crate::session::is_method(name)
         || crate::advance::is_method(name)
         || crate::offseason::is_method(name)
@@ -72,6 +74,10 @@ pub enum RequestError {
     SameClub(String),
     /// The declared free-agent/contract state does not match the database.
     FreeAgentMismatch(String),
+    /// The catalog seed directory or one of its files is missing.
+    CatalogMissing(String),
+    /// The catalog seed is malformed or fails validation.
+    CatalogInvalid(String),
     /// No database is configured, or the query failed.
     DatabaseUnavailable(String),
     /// An unexpected server-side failure.
@@ -97,6 +103,8 @@ impl RequestError {
             Self::SquadLimit(_) => "squad_limit",
             Self::SameClub(_) => "same_club",
             Self::FreeAgentMismatch(_) => "free_agent_mismatch",
+            Self::CatalogMissing(_) => "catalog_missing",
+            Self::CatalogInvalid(_) => "catalog_invalid",
             Self::DatabaseUnavailable(_) => "database_unavailable",
             Self::Internal(_) => "internal",
         }
@@ -118,6 +126,8 @@ impl RequestError {
             | Self::SquadLimit(message)
             | Self::SameClub(message)
             | Self::FreeAgentMismatch(message)
+            | Self::CatalogMissing(message)
+            | Self::CatalogInvalid(message)
             | Self::DatabaseUnavailable(message)
             | Self::Internal(message) => message,
             Self::Conflict { message, .. } | Self::LeaseHeld { message, .. } => message,
@@ -198,6 +208,14 @@ impl RequestError {
         Self::FreeAgentMismatch(message.into())
     }
 
+    pub(crate) fn catalog_missing(message: impl Into<String>) -> Self {
+        Self::CatalogMissing(message.into())
+    }
+
+    pub(crate) fn catalog_invalid(message: impl Into<String>) -> Self {
+        Self::CatalogInvalid(message.into())
+    }
+
     fn unavailable(message: impl Into<String>) -> Self {
         Self::DatabaseUnavailable(message.into())
     }
@@ -227,6 +245,10 @@ pub async fn handle(
     let db = db.ok_or_else(|| {
         RequestError::unavailable(format!("{name} requires a database connection"))
     })?;
+
+    if crate::world_create::is_method(name) {
+        return crate::world_create::handle(db, name, args).await;
+    }
 
     if crate::session::is_method(name) {
         return crate::session::handle(db, name, args).await;
