@@ -61,9 +61,236 @@ fn same_input_and_seed_is_byte_identical() {
 
     assert_eq!(first, second);
     assert_eq!(first.trace_hash, second.trace_hash);
+    assert_eq!(first.stats, second.stats);
+    assert_eq!(first.assists, second.assists);
     assert_eq!(
         serde_json::to_vec(&first).expect("serialisable"),
         serde_json::to_vec(&second).expect("serialisable"),
+    );
+}
+
+#[test]
+fn stats_and_assists_hold_their_invariants() {
+    let mut open_play_goals = 0u32;
+    let mut assisted_goals = 0u32;
+
+    for seed in 0..1_000 {
+        let match_input = input(seed, 64, 78);
+        let report = simulate(&match_input).expect("valid input");
+
+        assert_eq!(
+            u16::from(report.stats.home.possession) + u16::from(report.stats.away.possession),
+            100,
+            "possession must sum to 100 (seed {seed})"
+        );
+
+        for (side, stats) in [
+            (TeamSide::Home, report.stats.home),
+            (TeamSide::Away, report.stats.away),
+        ] {
+            assert!(
+                stats.shots_on_target <= stats.shots,
+                "on target {} exceeds shots {} for {side:?} (seed {seed})",
+                stats.shots_on_target,
+                stats.shots
+            );
+            assert!(
+                stats.shots <= 40,
+                "implausible shot count {} for {side:?} (seed {seed})",
+                stats.shots
+            );
+
+            let shot_goals = report
+                .events
+                .iter()
+                .filter(|event| {
+                    event.team == side && matches!(event.kind, EventKind::Goal | EventKind::Penalty)
+                })
+                .count();
+            assert!(
+                shot_goals <= usize::from(stats.shots_on_target),
+                "{shot_goals} shot goals exceed {} on target for {side:?} (seed {seed})",
+                stats.shots_on_target
+            );
+        }
+
+        let roster = |side: TeamSide| -> HashSet<&str> {
+            let team = match side {
+                TeamSide::Home => &match_input.home,
+                TeamSide::Away => &match_input.away,
+                TeamSide::Neutral => return HashSet::new(),
+            };
+            team.players
+                .iter()
+                .map(|player| player.id.as_str())
+                .collect()
+        };
+
+        let half_times = report
+            .events
+            .iter()
+            .filter(|event| event.kind == EventKind::HalfTime)
+            .count();
+        assert_eq!(half_times, 1, "expected exactly one half-time event");
+        let half_time = report
+            .events
+            .iter()
+            .find(|event| event.kind == EventKind::HalfTime)
+            .expect("half-time event exists");
+        assert_eq!(half_time.minute, 45);
+
+        // Every event that names a player also carries that player's name, and
+        // the name matches the roster.
+        for event in &report.events {
+            match (&event.player, &event.player_name) {
+                (Some(id), Some(name)) => {
+                    let player_side = if event.kind == EventKind::OwnGoal {
+                        event.team.other()
+                    } else {
+                        event.team
+                    };
+                    let side_roster = roster(player_side);
+                    assert!(
+                        side_roster.contains(id.as_str()),
+                        "event player {id} is not on {player_side:?}"
+                    );
+                    let expected = match player_side {
+                        TeamSide::Home => &match_input.home,
+                        TeamSide::Away => &match_input.away,
+                        TeamSide::Neutral => continue,
+                    }
+                    .players
+                    .iter()
+                    .find(|player| &player.id == id)
+                    .map(|player| player.name.as_str());
+                    assert_eq!(Some(name.as_str()), expected);
+                }
+                (None, None) => {}
+                _ => panic!("event player and player_name disagree: {event:?}"),
+            }
+        }
+
+        // Assists only follow open-play goals, on the same team, never by the
+        // scorer.
+        let goal_events: Vec<&gaffer_sim::MatchEvent> = report
+            .events
+            .iter()
+            .filter(|event| event.kind == EventKind::Goal)
+            .collect();
+        open_play_goals += goal_events.len() as u32;
+
+        let assists_at = |side: TeamSide, minute: u8| -> usize {
+            report
+                .assists
+                .iter()
+                .filter(|assist| assist.team == side && assist.minute == minute)
+                .count()
+        };
+
+        for assist in &report.assists {
+            assisted_goals += 1;
+
+            assert!(
+                roster(assist.team).contains(assist.player_id.as_str()),
+                "assist {} is not on {:?}",
+                assist.player_id,
+                assist.team
+            );
+            let expected_name = match assist.team {
+                TeamSide::Home => &match_input.home,
+                TeamSide::Away => &match_input.away,
+                TeamSide::Neutral => panic!("assist for a neutral side"),
+            }
+            .players
+            .iter()
+            .find(|player| player.id == assist.player_id)
+            .map(|player| player.name.as_str());
+            assert_eq!(Some(assist.player_name.as_str()), expected_name);
+
+            assert!(
+                goal_events.iter().any(|event| {
+                    event.team == assist.team
+                        && event.minute == assist.minute
+                        && event.player.as_deref() != Some(assist.player_id.as_str())
+                }),
+                "assist at {}' has no goal scored by a teammate (seed {seed})",
+                assist.minute
+            );
+        }
+
+        for side in [TeamSide::Home, TeamSide::Away] {
+            let minutes: HashSet<u8> = goal_events
+                .iter()
+                .filter(|event| event.team == side)
+                .map(|event| event.minute)
+                .collect();
+            for minute in &minutes {
+                let goals = goal_events
+                    .iter()
+                    .filter(|event| event.team == side && event.minute == *minute)
+                    .count();
+                assert!(
+                    assists_at(side, *minute) <= goals,
+                    "more assists than goals at {minute}' for {side:?}"
+                );
+            }
+            for assist in report.assists.iter().filter(|assist| assist.team == side) {
+                assert!(
+                    minutes.contains(&assist.minute),
+                    "assist at {}' has no open-play goal (seed {seed})",
+                    assist.minute
+                );
+            }
+        }
+    }
+
+    let share = f64::from(assisted_goals) / f64::from(open_play_goals);
+    assert!(
+        (0.5..=0.9).contains(&share),
+        "assisted goal share was {share} ({assisted_goals}/{open_play_goals})"
+    );
+}
+
+#[test]
+fn old_reports_without_new_fields_still_deserialize() {
+    let old = serde_json::json!({
+        "home_goals": 1,
+        "away_goals": 0,
+        "events": [
+            {
+                "minute": 12,
+                "kind": "goal",
+                "team": "home",
+                "player": "home-9",
+                "detail": "Player 9 scores for Home FC"
+            },
+            {
+                "minute": 90,
+                "kind": "full_time",
+                "team": "neutral",
+                "player": null,
+                "detail": "full time: Home FC 1-0 Away FC"
+            }
+        ],
+        "home_scorers": [
+            { "player_id": "home-9", "player_name": "Player 9", "minute": 12, "penalty": false }
+        ],
+        "away_scorers": [],
+        "injuries": [],
+        "cards": [],
+        "trace_hash": "0123456789abcdef"
+    });
+
+    let report: MatchReport = serde_json::from_value(old).expect("old report must deserialize");
+
+    assert_eq!(report.home_goals, 1);
+    assert_eq!(report.stats, gaffer_sim::MatchStats::default());
+    assert!(report.assists.is_empty());
+    assert!(
+        report
+            .events
+            .iter()
+            .all(|event| event.player_name.is_none())
     );
 }
 

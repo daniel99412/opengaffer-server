@@ -101,6 +101,8 @@ pub enum EventKind {
     RedCard,
     /// An injury that removes a player for the rest of the match.
     Injury,
+    /// The half-time whistle.
+    HalfTime,
     /// The final whistle.
     FullTime,
 }
@@ -119,6 +121,12 @@ pub struct MatchEvent {
     pub team: TeamSide,
     /// Player id involved, when the event concerns one player.
     pub player: Option<String>,
+    /// Player display name, when the event concerns one player.
+    ///
+    /// Defaults to `None` so reports stored before the field existed still
+    /// deserialize.
+    #[serde(default)]
+    pub player_name: Option<String>,
     /// Human-readable description.
     pub detail: String,
 }
@@ -174,6 +182,45 @@ pub struct Card {
     pub kind: CardKind,
 }
 
+/// The assist credited for an open-play goal.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assist {
+    /// Player id.
+    pub player_id: String,
+    /// Player display name.
+    pub player_name: String,
+    /// Side the player belongs to.
+    pub team: TeamSide,
+    /// Minute of the goal.
+    pub minute: u8,
+}
+
+/// One side's match statistics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct TeamStats {
+    /// Share of possession in `0..=100`.
+    pub possession: u8,
+    /// Total shots, including those off target.
+    pub shots: u16,
+    /// Shots on target.
+    pub shots_on_target: u16,
+    /// Corners won.
+    pub corners: u16,
+    /// Fouls committed.
+    pub fouls: u16,
+}
+
+/// Deterministic match statistics for both sides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MatchStats {
+    /// Home side statistics.
+    #[serde(default)]
+    pub home: TeamStats,
+    /// Away side statistics.
+    #[serde(default)]
+    pub away: TeamStats,
+}
+
 /// The complete, deterministic result of a simulated match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchReport {
@@ -191,6 +238,18 @@ pub struct MatchReport {
     pub injuries: Vec<Injury>,
     /// Cards shown during the match.
     pub cards: Vec<Card>,
+    /// Deterministic match statistics.
+    ///
+    /// Defaults to empty statistics so reports stored before the field existed
+    /// still deserialize.
+    #[serde(default)]
+    pub stats: MatchStats,
+    /// Assists credited during the match, at most one per open-play goal.
+    ///
+    /// Defaults to empty so reports stored before the field existed still
+    /// deserialize.
+    #[serde(default)]
+    pub assists: Vec<Assist>,
     /// Stable hex fingerprint of the report contents.
     pub trace_hash: String,
 }
