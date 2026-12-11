@@ -5,7 +5,7 @@
 //! [`gaffer_db::Database`], so responses stay read-only and stable.
 
 use chrono::{DateTime, Utc};
-use gaffer_db::{Club, Contract, Database, Player, Season};
+use gaffer_db::{Club, Contract, Database, Fixture, Player, Season};
 use serde_json::{Value, json};
 
 /// Request methods served by this module.
@@ -18,6 +18,7 @@ pub const METHODS: &[&str] = &[
     "transfers.list",
     "season.summary",
     "liguilla.bracket",
+    "matches.report",
 ];
 
 /// Returns whether `name` is a database-backed request method.
@@ -283,6 +284,7 @@ pub async fn handle(
         "transfers.list" => transfers_list(db, args).await,
         "season.summary" => season_summary(db, args).await,
         "liguilla.bracket" => liguilla_bracket(db, args).await,
+        "matches.report" => match_report(db, args).await,
         other => Err(RequestError::Internal(format!(
             "request method not routed: {other}"
         ))),
@@ -564,6 +566,57 @@ async fn liguilla_bracket(db: &Database, args: &Value) -> Result<Value, RequestE
         "bracket": &bracket.bracket_json,
         "digest": &bracket.digest,
         "created_at": bracket.created_at,
+    }))
+}
+
+async fn match_report(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_id(args, "world_id")?;
+    let fixture_id = required_id(args, "fixture_id")?;
+    ensure_world(db, &world_id).await?;
+
+    let fixture = sqlx::query_as::<_, Fixture>(
+        "SELECT world_id, id, season_id, \"round\", leg, home_club_id, away_club_id,
+                match_date, status
+         FROM world.fixtures
+         WHERE world_id = $1 AND id = $2",
+    )
+    .bind(&world_id)
+    .bind(&fixture_id)
+    .fetch_optional(db.pool())
+    .await?
+    .ok_or_else(|| RequestError::not_found(format!("fixture not found: {fixture_id}")))?;
+
+    let result = db
+        .load_match_result(&world_id, &fixture_id)
+        .await?
+        .ok_or_else(|| RequestError::not_found(format!("match not played yet: {fixture_id}")))?;
+
+    let home_name = db
+        .load_club(&world_id, &fixture.home_club_id)
+        .await?
+        .map(|club| club.name)
+        .unwrap_or_default();
+    let away_name = db
+        .load_club(&world_id, &fixture.away_club_id)
+        .await?
+        .map(|club| club.name)
+        .unwrap_or_default();
+
+    Ok(json!({
+        "world_id": &world_id,
+        "fixture_id": &fixture.id,
+        "season_id": &fixture.season_id,
+        "round": fixture.round,
+        "leg": fixture.leg,
+        "match_date": fixture.match_date,
+        "home_club_id": &fixture.home_club_id,
+        "home_club_name": home_name,
+        "away_club_id": &fixture.away_club_id,
+        "away_club_name": away_name,
+        "home_goals": result.home_goals,
+        "away_goals": result.away_goals,
+        "digest": &result.digest,
+        "report": &result.report_json,
     }))
 }
 
