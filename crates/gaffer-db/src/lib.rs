@@ -13,8 +13,9 @@ mod transfer;
 pub use game::{
     Club, ClubTactics, Contract, ContractChange, Fixture, LineupPlayer, MatchResult, NewClub,
     NewContract, NewFixture, NewMatchResult, NewPlayer, NewPlayerAvailability, NewSeason,
-    NewSeasonBracket, NewStanding, NewTransfer, Player, PlayerAvailability, Season, SeasonBracket,
-    SeasonResult, Standing, Transfer, UnavailablePlayer,
+    NewSeasonBracket, NewStanding, NewTransfer, Player, PlayerAvailability, PlayerBan,
+    PlayerCardTotals, RoundCardTally, Season, SeasonBracket, SeasonResult, Standing, Transfer,
+    UnavailablePlayer,
 };
 pub use ledger::{BudgetDelta, LedgerEntry, LedgerTotal, NewLedgerEntry, ledger_entry_id};
 pub use repo::{
@@ -140,7 +141,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 26);
+        assert_eq!(tables, 28);
     }
 
     #[sqlx::test(migrations = "./migrations")]
