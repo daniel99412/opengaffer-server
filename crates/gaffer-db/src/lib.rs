@@ -6,6 +6,7 @@ use sqlx::postgres::PgPoolOptions;
 mod game;
 mod repo;
 mod session;
+mod training;
 mod transfer;
 
 pub use game::{
@@ -19,6 +20,7 @@ pub use repo::{
     World, WorldRuleSet,
 };
 pub use session::{Account, Invite, Seat, Session, WorldLease};
+pub use training::{NewPlayerProgress, NewTrainingSession, TrainingPlayerUpdate};
 pub use transfer::{NewSigning, SigningRecord};
 
 /// Errors produced by the database layer.
@@ -136,7 +138,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 23);
+        assert_eq!(tables, 25);
     }
 
     #[sqlx::test(migrations = "./migrations")]

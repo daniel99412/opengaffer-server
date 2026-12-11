@@ -8,6 +8,7 @@ pub mod offseason;
 pub mod service;
 pub mod session;
 pub mod tactics;
+pub mod training;
 pub mod transfers;
 pub mod transport;
 pub mod world_create;
