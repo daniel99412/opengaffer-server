@@ -25,7 +25,7 @@ pub use game::{
     UnavailablePlayer,
 };
 pub use ledger::{BudgetDelta, LedgerEntry, LedgerTotal, NewLedgerEntry, ledger_entry_id};
-pub use live::LiveMatch;
+pub use live::{LiveMatch, Matchday};
 pub use repo::{
     CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
     World, WorldRuleSet,
@@ -190,7 +190,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 30);
+        assert_eq!(tables, 31);
     }
 
     #[sqlx::test(migrations = "./migrations")]
