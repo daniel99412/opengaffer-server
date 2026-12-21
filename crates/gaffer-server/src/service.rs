@@ -1078,7 +1078,8 @@ async fn match_report(db: &Database, args: &Value) -> Result<Value, RequestError
 /// A fixture counts as played as soon as it has a `world.match_results` row;
 /// its `status` column is not consulted. The reported `status` therefore
 /// mirrors that derived state (`played` or `scheduled`), not the legacy
-/// persisted column.
+/// persisted column. `live` is `true` when `world.live_matches` holds a row
+/// for the fixture.
 async fn fixtures_list(db: &Database, args: &Value) -> Result<Value, RequestError> {
     let world_id = required_id(args, "world_id")?;
     ensure_world(db, &world_id).await?;
@@ -1138,7 +1139,8 @@ async fn fixtures_list(db: &Database, args: &Value) -> Result<Value, RequestErro
                 away.name AS away_club_name,
                 result.home_goals AS home_goals,
                 result.away_goals AS away_goals,
-                (result.fixture_id IS NOT NULL) AS played
+                (result.fixture_id IS NOT NULL) AS played,
+                (live.fixture_id IS NOT NULL) AS live
          FROM world.fixtures fixture
          JOIN world.clubs home
            ON home.world_id = fixture.world_id
@@ -1149,6 +1151,9 @@ async fn fixtures_list(db: &Database, args: &Value) -> Result<Value, RequestErro
          LEFT JOIN world.match_results result
            ON result.world_id = fixture.world_id
           AND result.fixture_id = fixture.id
+         LEFT JOIN world.live_matches live
+           ON live.world_id = fixture.world_id
+          AND live.fixture_id = fixture.id
          WHERE fixture.world_id = $1
            AND fixture.season_id = $2
            AND ($3::text IS NULL
@@ -1185,6 +1190,7 @@ async fn fixtures_list(db: &Database, args: &Value) -> Result<Value, RequestErro
                 "home_goals": row.home_goals,
                 "away_goals": row.away_goals,
                 "played": row.played,
+                "live": row.live,
             })
         })
         .collect();
@@ -1473,6 +1479,7 @@ struct FixtureListRow {
     home_goals: Option<i16>,
     away_goals: Option<i16>,
     played: bool,
+    live: bool,
 }
 
 #[derive(Debug, sqlx::FromRow)]

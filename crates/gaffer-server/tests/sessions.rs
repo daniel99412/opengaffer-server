@@ -394,6 +394,10 @@ async fn claim_seat_reports_optimistic_conflicts(pool: PgPool) {
     let seats = seats["seats"].as_array().expect("seats array");
     assert_eq!(seats.len(), 2);
     assert_eq!(seats[0]["club_id"], CLUB_A);
+    assert_eq!(seats[0]["club_name"], "Aguilas");
+    assert_eq!(seats[0]["club_short_name"], "Agu");
+    assert_eq!(seats[1]["club_name"], "Zorros");
+    assert_eq!(seats[1]["club_short_name"], "Zor");
     assert_eq!(seats[0]["status"], "ai");
     assert_eq!(seats[0]["version"], 1);
     assert_eq!(seats[0]["manager_session_id"], Value::Null);
@@ -411,6 +415,9 @@ async fn claim_seat_reports_optimistic_conflicts(pool: PgPool) {
         )
         .await,
     );
+    assert_eq!(claimed["seat"]["club_id"], CLUB_A);
+    assert_eq!(claimed["seat"]["club_name"], "Aguilas");
+    assert_eq!(claimed["seat"]["club_short_name"], "Agu");
     assert_eq!(claimed["seat"]["status"], "human");
     assert_eq!(claimed["seat"]["version"], 2);
     assert_eq!(claimed["seat"]["manager_session_id"], first["session_id"]);
