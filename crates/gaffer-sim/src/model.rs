@@ -221,6 +221,240 @@ pub struct MatchStats {
     pub away: TeamStats,
 }
 
+/// The tactical mentality a side brings into a segment.
+///
+/// Mentality modestly shifts the attack and defence ratings used to derive
+/// expected goals: attacking sides create more and concede more, defensive
+/// sides the opposite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Mentality {
+    /// Sit deeper and protect the lead.
+    Defensive,
+    /// The neutral default.
+    #[default]
+    Balanced,
+    /// Push forward and accept more risk.
+    Attacking,
+}
+
+impl Mentality {
+    /// Parses the protocol spelling (`defensive`, `balanced`, `attacking`).
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "defensive" => Some(Self::Defensive),
+            "balanced" => Some(Self::Balanced),
+            "attacking" => Some(Self::Attacking),
+            _ => None,
+        }
+    }
+
+    /// Returns the protocol spelling.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Defensive => "defensive",
+            Self::Balanced => "balanced",
+            Self::Attacking => "attacking",
+        }
+    }
+
+    /// Multipliers applied to `(attack, defence)`.
+    pub fn modifiers(self) -> (f64, f64) {
+        match self {
+            Self::Defensive => (0.85, 1.15),
+            Self::Balanced => (1.0, 1.0),
+            Self::Attacking => (1.15, 0.85),
+        }
+    }
+}
+
+/// The tactical formation a side lines up in.
+///
+/// The formation applies a modest role-balance modifier on top of mentality.
+/// The engine does not reshuffle the supplied eleven between segments; the
+/// caller decides the players, while the formation nudges the attack/defence
+/// ratings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum Formation {
+    /// Flat four at the back, two strikers.
+    #[default]
+    #[serde(rename = "4-4-2")]
+    F442,
+    /// Three forwards.
+    #[serde(rename = "4-3-3")]
+    F433,
+    /// Three at the back, five in midfield.
+    #[serde(rename = "3-5-2")]
+    F352,
+    /// A lone striker with a number ten.
+    #[serde(rename = "4-2-3-1")]
+    F4231,
+    /// Five at the back.
+    #[serde(rename = "5-3-2")]
+    F532,
+}
+
+impl Formation {
+    /// Parses the protocol spelling (for example `4-4-2`).
+    pub fn from_label(label: &str) -> Option<Self> {
+        match label {
+            "4-4-2" => Some(Self::F442),
+            "4-3-3" => Some(Self::F433),
+            "3-5-2" => Some(Self::F352),
+            "4-2-3-1" => Some(Self::F4231),
+            "5-3-2" => Some(Self::F532),
+            _ => None,
+        }
+    }
+
+    /// Returns the protocol spelling.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::F442 => "4-4-2",
+            Self::F433 => "4-3-3",
+            Self::F352 => "3-5-2",
+            Self::F4231 => "4-2-3-1",
+            Self::F532 => "5-3-2",
+        }
+    }
+
+    /// Multipliers applied to `(attack, defence)`.
+    pub fn modifiers(self) -> (f64, f64) {
+        match self {
+            Self::F442 => (1.00, 1.00),
+            Self::F433 => (1.06, 0.97),
+            Self::F352 => (1.04, 0.95),
+            Self::F4231 => (1.02, 1.03),
+            Self::F532 => (0.94, 1.08),
+        }
+    }
+}
+
+/// Mentality and formation for one side.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct SideTactics {
+    /// Side mentality.
+    #[serde(default)]
+    pub mentality: Mentality,
+    /// Side formation.
+    #[serde(default)]
+    pub formation: Formation,
+}
+
+impl SideTactics {
+    /// Builds a side's tactics.
+    pub fn new(mentality: Mentality, formation: Formation) -> Self {
+        Self {
+            mentality,
+            formation,
+        }
+    }
+}
+
+/// How each side sets up for a segment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MatchTactics {
+    /// Home side tactics.
+    #[serde(default)]
+    pub home: SideTactics,
+    /// Away side tactics.
+    #[serde(default)]
+    pub away: SideTactics,
+}
+
+impl MatchTactics {
+    /// Applies the same mentality and formation to both sides.
+    pub fn symmetric(mentality: Mentality, formation: Formation) -> Self {
+        Self {
+            home: SideTactics::new(mentality, formation),
+            away: SideTactics::new(mentality, formation),
+        }
+    }
+}
+
+/// Cumulative match state between segments.
+///
+/// Score and discipline carry across segments. `booked` holds players carrying
+/// a first yellow, `sent_off` the players already dismissed and `injured` the
+/// players who cannot continue. Lists hold player IDs; IDs no longer in the
+/// eleven are simply ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct MatchState {
+    /// Home goals scored so far.
+    #[serde(default)]
+    pub home_goals: u8,
+    /// Away goals scored so far.
+    #[serde(default)]
+    pub away_goals: u8,
+    /// Players carrying a booking.
+    #[serde(default)]
+    pub booked: Vec<String>,
+    /// Players already sent off.
+    #[serde(default)]
+    pub sent_off: Vec<String>,
+    /// Players ruled out injured.
+    #[serde(default)]
+    pub injured: Vec<String>,
+}
+
+/// Everything the engine needs to simulate one segment.
+///
+/// A segment covers the minutes strictly after `start_minute` up to and
+/// including `end_minute`. Kick-off is `start_minute = 0`; a 5-minute chunk
+/// from kick-off is `0..=5`. Expected goals are prorated to the segment length.
+///
+/// The supplied [`TeamSnapshot::players`] are used verbatim as the eleven: the
+/// engine never re-selects a best XI, so substitutions and formation changes
+/// are honoured.
+///
+/// When [`SegmentInput::pause_on_key_event`] is set, the engine stops at the
+/// first goal, penalty, own goal, red card or injury and reports the actual end
+/// minute, letting an interactive client react mid-segment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SegmentInput {
+    /// Teams with the explicit eleven to field this segment.
+    pub input: MatchInput,
+    /// Cumulative state the segment starts from.
+    pub state: MatchState,
+    /// Tactics for both sides in this segment.
+    pub tactics: MatchTactics,
+    /// Minute the segment starts from (events are strictly after it).
+    pub start_minute: u8,
+    /// Minute the segment ends on, inclusive.
+    pub end_minute: u8,
+    /// Stop at the first goal, red card or injury in the segment.
+    #[serde(default)]
+    pub pause_on_key_event: bool,
+}
+
+/// The deterministic result of one segment.
+///
+/// Goals and incidents cover only this segment; [`SegmentReport::state`] carries
+/// the resulting cumulative score and discipline for the next segment.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SegmentReport {
+    /// Minute the segment started from.
+    pub start_minute: u8,
+    /// Actual minute the segment ended on (earlier than requested on a pause).
+    pub end_minute: u8,
+    /// Goals the home side scored in this segment.
+    pub home_goals: u8,
+    /// Goals the away side scored in this segment.
+    pub away_goals: u8,
+    /// Chronological incidents, including any half-time or full-time whistle.
+    pub events: Vec<MatchEvent>,
+    /// Home scorers in this segment.
+    pub home_scorers: Vec<Scorer>,
+    /// Away scorers in this segment.
+    pub away_scorers: Vec<Scorer>,
+    /// Injuries in this segment.
+    pub injuries: Vec<Injury>,
+    /// Cards in this segment.
+    pub cards: Vec<Card>,
+    /// Cumulative state after the segment.
+    pub state: MatchState,
+}
+
 /// The complete, deterministic result of a simulated match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MatchReport {

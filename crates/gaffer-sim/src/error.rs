@@ -48,6 +48,30 @@ pub enum SimError {
     #[error("home and away teams share the same id `{0}`")]
     DuplicateTeamId(String),
 
+    /// A segment was given an illegal number of players.
+    #[error("{team:?} team brought {players} players; a segment needs between {minimum} and 11")]
+    InvalidLineup {
+        /// Offending side.
+        team: TeamSide,
+        /// Number of players supplied.
+        players: usize,
+        /// Minimum accepted for a segment.
+        minimum: usize,
+    },
+
+    /// A segment range is malformed.
+    #[error("invalid segment range {start}..={end}; expected 0 <= start < end <= 90")]
+    InvalidSegmentRange {
+        /// Start minute.
+        start: u8,
+        /// End minute.
+        end: u8,
+    },
+
+    /// No segments were supplied to merge.
+    #[error("cannot merge an empty segment list")]
+    NoSegments,
+
     /// The report could not be serialised for fingerprinting.
     #[error("could not serialise report: {0}")]
     Serialization(String),

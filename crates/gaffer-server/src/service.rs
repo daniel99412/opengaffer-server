@@ -30,6 +30,7 @@ pub fn is_method(name: &str) -> bool {
         || crate::world_create::is_method(name)
         || crate::session::is_method(name)
         || crate::advance::is_method(name)
+        || crate::live::is_method(name)
         || crate::offseason::is_method(name)
         || crate::transfers::is_method(name)
         || crate::contracts::is_method(name)
@@ -267,6 +268,10 @@ pub async fn handle(
 
     if crate::advance::is_method(name) {
         return crate::advance::handle(db, name, args).await;
+    }
+
+    if crate::live::is_method(name) {
+        return crate::live::handle(db, name, args).await;
     }
 
     if crate::offseason::is_method(name) {

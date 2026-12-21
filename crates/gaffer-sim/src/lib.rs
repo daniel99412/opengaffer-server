@@ -74,9 +74,11 @@ mod strength;
 mod trace;
 mod validate;
 
-pub use engine::simulate;
+pub use engine::{merge_segments, simulate, simulate_segment};
 pub use error::SimError;
 pub use model::{
-    Assist, Card, CardKind, EventKind, Injury, MatchEvent, MatchInput, MatchReport, MatchStats,
-    PlayerSnapshot, Position, Scorer, TeamId, TeamSide, TeamSnapshot, TeamStats,
+    Assist, Card, CardKind, EventKind, Formation, Injury, MatchEvent, MatchInput, MatchReport,
+    MatchState, MatchStats, MatchTactics, Mentality, PlayerSnapshot, Position, Scorer,
+    SegmentInput, SegmentReport, SideTactics, TeamId, TeamSide, TeamSnapshot, TeamStats,
 };
+pub use strength::select_best_xi;

@@ -1126,6 +1126,26 @@ impl Database {
         Ok(fixtures)
     }
 
+    /// Loads one fixture by id.
+    pub async fn load_fixture(
+        &self,
+        world_id: &str,
+        fixture_id: &str,
+    ) -> Result<Option<Fixture>, DbError> {
+        let sql = format!(
+            "SELECT {FIXTURE_COLUMNS} FROM world.fixtures
+             WHERE world_id = $1 AND id = $2"
+        );
+
+        let fixture = sqlx::query_as::<_, Fixture>(&sql)
+            .bind(world_id)
+            .bind(fixture_id)
+            .fetch_optional(self.pool())
+            .await?;
+
+        Ok(fixture)
+    }
+
     /// Lists a season's fixtures that still have no recorded result, ordered by
     /// round, leg and date.
     ///

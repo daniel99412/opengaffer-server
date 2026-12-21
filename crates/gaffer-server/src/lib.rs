@@ -7,6 +7,7 @@ pub mod board;
 pub mod contracts;
 pub mod events;
 pub mod finances;
+pub mod live;
 pub mod market;
 pub mod offseason;
 pub mod service;

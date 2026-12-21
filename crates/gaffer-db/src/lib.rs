@@ -7,6 +7,7 @@ mod board;
 mod events;
 mod game;
 mod ledger;
+mod live;
 mod repo;
 mod session;
 mod training;
@@ -24,6 +25,7 @@ pub use game::{
     UnavailablePlayer,
 };
 pub use ledger::{BudgetDelta, LedgerEntry, LedgerTotal, NewLedgerEntry, ledger_entry_id};
+pub use live::LiveMatch;
 pub use repo::{
     CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
     World, WorldRuleSet,
@@ -188,7 +190,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(schemas, 3);
-        assert_eq!(tables, 29);
+        assert_eq!(tables, 30);
     }
 
     #[sqlx::test(migrations = "./migrations")]
