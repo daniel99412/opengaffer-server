@@ -721,6 +721,26 @@ async fn finishing_persists_the_result_and_advance_completes_the_round(pool: PgP
     );
 }
 
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn advance_is_blocked_while_a_live_match_is_open(pool: PgPool) {
+    seed(&pool).await;
+    let token = login(&pool, "Memo", "caballo-verde-1").await;
+    acquire_host(&pool, &token).await;
+
+    result(request(&pool, "match.start", start_args(&token, 0)).await);
+
+    let body = request(
+        &pool,
+        "world.advance",
+        json!({ "world_id": WORLD, "season_id": SEASON, "token": token }),
+    )
+    .await;
+
+    assert_eq!(error_code(body), "conflict");
+    assert_eq!(live_count(&pool).await, 1);
+    assert_eq!(result_count(&pool).await, 0);
+}
+
 #[tokio::test]
 async fn live_requests_without_a_database_return_database_unavailable() {
     let line = json!({
