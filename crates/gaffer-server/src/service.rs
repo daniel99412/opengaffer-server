@@ -315,7 +315,7 @@ pub async fn handle(
     }
 
     match name {
-        "world.list" => world_list(db).await,
+        "world.list" => world_list(db, args).await,
         "season.list" => season_list(db, args).await,
         "league.table" => league_table(db, args).await,
         "clubs.squad" => clubs_squad(db, args).await,
@@ -333,7 +333,7 @@ pub async fn handle(
 
 // ── handlers ───────────────────────────────────────────────────────────────
 
-async fn world_list(db: &Database) -> Result<Value, RequestError> {
+async fn world_list(db: &Database, args: &Value) -> Result<Value, RequestError> {
     let worlds = sqlx::query_as::<_, WorldRow>(
         "SELECT id, name, status, created_at
          FROM control.worlds
@@ -341,6 +341,28 @@ async fn world_list(db: &Database) -> Result<Value, RequestError> {
     )
     .fetch_all(db.pool())
     .await?;
+
+    // `token` is optional: an invalid, expired or revoked token simply yields
+    // empty `your_clubs` lists instead of failing the request.
+    let mut owned_by_world: HashMap<String, Vec<Value>> = HashMap::new();
+    let token = args
+        .get("token")
+        .and_then(Value::as_str)
+        .filter(|token| !token.trim().is_empty());
+    if let Some(token) = token
+        && let Ok((_session, account)) = crate::session::authenticate(db, token).await
+    {
+        for owned in db.list_clubs_owned_by_account(&account.id).await? {
+            owned_by_world
+                .entry(owned.world_id)
+                .or_default()
+                .push(json!({
+                    "club_id": owned.club_id,
+                    "club_name": owned.club_name,
+                    "club_short_name": owned.club_short_name,
+                }));
+        }
+    }
 
     let worlds: Vec<Value> = worlds
         .iter()
@@ -350,6 +372,7 @@ async fn world_list(db: &Database) -> Result<Value, RequestError> {
                 "name": &world.name,
                 "status": &world.status,
                 "created_at": world.created_at,
+                "your_clubs": owned_by_world.get(&world.id).cloned().unwrap_or_default(),
             })
         })
         .collect();

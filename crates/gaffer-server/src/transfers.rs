@@ -52,11 +52,11 @@ async fn transfers_sign(db: &Database, args: &Value) -> Result<Value, RequestErr
         )));
     }
 
-    let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
+    let (session, account) = crate::session::authenticate(db, token_arg(args)?).await?;
 
     market::ensure_world(db, world_id).await?;
 
-    authorize_club(db, world_id, to_club_id, &session.id).await?;
+    authorize_club(db, world_id, to_club_id, &account.id, &session.id).await?;
 
     let season = market::resolve_season(db, world_id, season_id).await?;
 
@@ -98,22 +98,24 @@ async fn transfers_sign(db: &Database, args: &Value) -> Result<Value, RequestErr
     }))
 }
 
-/// Ensures `session_id` may act for `to_club_id`.
+/// Ensures the account/session may act for `to_club_id`.
 ///
-/// The session must either manage the club's human seat or own the world's live
-/// host lease. A seat held by another session (or a live lease held by another
-/// session) is `not_your_club`; a world with neither is `lease_required`.
+/// The account must either own the club's human seat (with a legacy fallback
+/// for seats that only carry `manager_session_id`) or the session must own the
+/// world's live host lease. A seat held by another account/session (or a live
+/// lease held by another session) is `not_your_club`; a world with neither is
+/// `lease_required`.
 pub(crate) async fn authorize_club(
     db: &Database,
     world_id: &str,
     to_club_id: &str,
+    account_id: &str,
     session_id: &str,
 ) -> Result<(), RequestError> {
     let seats = db.list_seats(world_id).await?;
     let seat = seats.iter().find(|seat| seat.club_id == to_club_id);
-    let owns_seat = seat.is_some_and(|seat| {
-        seat.status == "human" && seat.manager_session_id.as_deref() == Some(session_id)
-    });
+    let owns_seat =
+        seat.is_some_and(|seat| crate::session::seat_owned_by(seat, account_id, session_id));
     if owns_seat {
         return Ok(());
     }
@@ -128,7 +130,7 @@ pub(crate) async fn authorize_club(
     }
 
     let seat_held_by_other = seat.is_some_and(|seat| {
-        seat.status == "human" && seat.manager_session_id.as_deref() != Some(session_id)
+        seat.status == "human" && !crate::session::seat_owned_by(seat, account_id, session_id)
     });
     let lease_held_by_other = lease
         .as_ref()
@@ -136,7 +138,7 @@ pub(crate) async fn authorize_club(
 
     if seat_held_by_other || lease_held_by_other {
         return Err(RequestError::not_your_club(format!(
-            "session is not allowed to sign for club {to_club_id}"
+            "account is not allowed to sign for club {to_club_id}"
         )));
     }
 

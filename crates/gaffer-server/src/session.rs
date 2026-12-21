@@ -8,7 +8,7 @@
 
 use argon2::Argon2;
 use argon2::password_hash::rand_core::{OsRng, RngCore};
-use argon2::password_hash::{PasswordHasher, SaltString};
+use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
 use chrono::{DateTime, Duration, Utc};
 use std::collections::HashMap;
 
@@ -37,6 +37,7 @@ const MAX_INVITE_TTL_SECONDS: i64 = 604_800;
 /// Request methods served by this module.
 pub const METHODS: &[&str] = &[
     "session.create",
+    "session.login",
     "session.resume",
     "session.revoke",
     "session.join",
@@ -58,6 +59,7 @@ pub fn is_method(name: &str) -> bool {
 pub async fn handle(db: &Database, name: &str, args: &Value) -> Result<Value, RequestError> {
     match name {
         "session.create" => session_create(db, args).await,
+        "session.login" => session_login(db, args).await,
         "session.resume" => session_resume(db, args).await,
         "session.revoke" => session_revoke(db, args).await,
         "session.join" => session_join(db, args).await,
@@ -79,12 +81,29 @@ pub async fn handle(db: &Database, name: &str, args: &Value) -> Result<Value, Re
 async fn session_create(db: &Database, args: &Value) -> Result<Value, RequestError> {
     let (account, session, token) = create_account_session(db, args).await?;
 
-    Ok(json!({
-        "session_id": session.id,
-        "token": token,
-        "expires_at": session.expires_at,
-        "account": account_value(&account),
-    }))
+    Ok(session_response(&account, &session, token))
+}
+
+async fn session_login(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let display_name = required_str(args, "display_name")?.trim().to_owned();
+    let password = required_str(args, "password")?;
+
+    let accounts = db.list_accounts_by_display_name(&display_name).await?;
+    if accounts.is_empty() {
+        return Err(RequestError::not_found(format!(
+            "account not found: {display_name}"
+        )));
+    }
+
+    let Some(account) = accounts
+        .into_iter()
+        .find(|account| verify_password(password, &account.password_hash))
+    else {
+        return Err(RequestError::unauthorized("invalid credentials"));
+    };
+
+    let (session, token) = issue_session(db, &account.id).await?;
+    Ok(session_response(&account, &session, token))
 }
 
 async fn session_resume(db: &Database, args: &Value) -> Result<Value, RequestError> {
@@ -236,11 +255,37 @@ async fn clubs_claim(db: &Database, args: &Value) -> Result<Value, RequestError>
     let world_id = required_str(args, "world_id")?;
     let club_id = required_str(args, "club_id")?;
     let expected_version = required_i64(args, "expected_version")?;
-    let (session, _account) = authenticate(db, token_arg(args)?).await?;
+    let (session, account) = authenticate(db, token_arg(args)?).await?;
     let world = load_world(db, world_id).await?;
 
+    // A club already owned by the same account is returned idempotently, even
+    // from a fresh session, without bumping the version or emitting an event.
+    if let Some(existing) = db
+        .list_seats(&world.id)
+        .await?
+        .into_iter()
+        .find(|seat| seat.club_id == club_id)
+    {
+        if seat_owned_by(&existing, &account.id, &session.id) {
+            let club = db.load_club(&world.id, &existing.club_id).await?;
+            return Ok(json!({
+                "world_id": world.id,
+                "seat": seat_value(&existing, club.as_ref()),
+            }));
+        }
+        if existing.status == "human" {
+            return Err(seat_conflict(&world.id, &existing));
+        }
+    }
+
     match db
-        .claim_seat(&world.id, club_id, &session.id, expected_version)
+        .claim_seat(
+            &world.id,
+            club_id,
+            &account.id,
+            &session.id,
+            expected_version,
+        )
         .await
     {
         Ok(seat) => {
@@ -251,6 +296,7 @@ async fn clubs_claim(db: &Database, args: &Value) -> Result<Value, RequestError>
                 json!({
                     "club_id": &seat.club_id,
                     "session_id": &session.id,
+                    "account_id": &account.id,
                     "version": seat.version,
                 }),
             )
@@ -264,16 +310,7 @@ async fn clubs_claim(db: &Database, args: &Value) -> Result<Value, RequestError>
             }))
         }
         Err(DbError::Conflict { .. }) => match load_seat(db, &world.id, club_id).await? {
-            Some(seat) => Err(RequestError::conflict(
-                "seat is already claimed or changed",
-                json!({
-                    "world_id": world.id,
-                    "club_id": seat.club_id,
-                    "current_version": seat.version,
-                    "current_status": seat.status,
-                    "manager_session_id": seat.manager_session_id,
-                }),
-            )),
+            Some(seat) => Err(seat_conflict_row(&world.id, &seat)),
             None => Err(RequestError::not_found(format!(
                 "seat not found: {}/{club_id}",
                 world.id
@@ -440,6 +477,17 @@ async fn create_account_session(
         None => format!("player-{}@sessions.opengaffer.local", Ulid::new()),
     };
 
+    if !db
+        .list_accounts_by_display_name(&display_name)
+        .await?
+        .is_empty()
+    {
+        return Err(RequestError::conflict(
+            "display name is already taken",
+            json!({ "display_name": &display_name }),
+        ));
+    }
+
     if db.load_account_by_email(&email).await?.is_some() {
         return Err(RequestError::conflict(
             "email is already registered",
@@ -452,14 +500,24 @@ async fn create_account_session(
         .create_account(&email, &display_name, &password_hash)
         .await?;
 
+    let (session, token) = issue_session(db, &account.id).await?;
+
+    Ok((account, session, token))
+}
+
+/// Creates a new login session for `account_id`, returning its plaintext token
+/// exactly once.
+async fn issue_session(
+    db: &Database,
+    account_id: &str,
+) -> Result<(StoredSession, String), RequestError> {
     let token = random_hex();
     let token_hash = sha256_hex(&token);
     let expires_at = Utc::now() + Duration::hours(TOKEN_TTL_HOURS);
     let session = db
-        .create_session(&account.id, &token_hash, expires_at)
+        .create_session(account_id, &token_hash, expires_at)
         .await?;
-
-    Ok((account, session, token))
+    Ok((session, token))
 }
 
 // ── helpers ────────────────────────────────────────────────────────────────
@@ -470,6 +528,63 @@ fn hash_password(password: &str) -> Result<String, RequestError> {
         .hash_password(password.as_bytes(), &salt)
         .map(|hash| hash.to_string())
         .map_err(|error| RequestError::Internal(format!("password hashing failed: {error}")))
+}
+
+fn verify_password(password: &str, password_hash: &str) -> bool {
+    PasswordHash::new(password_hash).ok().is_some_and(|parsed| {
+        Argon2::default()
+            .verify_password(password.as_bytes(), &parsed)
+            .is_ok()
+    })
+}
+
+fn session_response(account: &Account, session: &StoredSession, token: String) -> Value {
+    json!({
+        "session_id": &session.id,
+        "token": token,
+        "expires_at": session.expires_at,
+        "account": account_value(account),
+    })
+}
+
+/// Returns whether `seat` is owned by `account_id` (or, for legacy seats
+/// without an account, by `session_id`).
+pub(crate) fn seat_owned_by(seat: &Seat, account_id: &str, session_id: &str) -> bool {
+    if seat.status != "human" {
+        return false;
+    }
+    match seat.manager_account_id.as_deref() {
+        Some(owner) => owner == account_id,
+        None => seat.manager_session_id.as_deref() == Some(session_id),
+    }
+}
+
+fn seat_conflict(world_id: &str, seat: &Seat) -> RequestError {
+    RequestError::conflict(
+        "seat is already claimed or changed",
+        json!({
+            "world_id": world_id,
+            "club_id": seat.club_id,
+            "current_version": seat.version,
+            "current_status": seat.status,
+            "manager_session_id": seat.manager_session_id,
+            "manager_account_id": seat.manager_account_id,
+        }),
+    )
+}
+
+fn seat_conflict_row(world_id: &str, seat: &SeatRow) -> RequestError {
+    RequestError::conflict(
+        "seat is already claimed or changed",
+        json!({
+            "world_id": world_id,
+            "club_id": seat.club_id,
+            "current_version": seat.version,
+            "current_status": seat.status,
+            "manager_session_id": seat.manager_session_id,
+            "manager_account_id": seat.manager_account_id,
+        }),
+    )
 }
 
 fn sha256_hex(value: &str) -> String {
@@ -496,6 +611,7 @@ fn seat_value(seat: &Seat, club: Option<&Club>) -> Value {
         "club_name": club.map(|club| club.name.as_str()),
         "club_short_name": club.map(|club| club.short_name.as_str()),
         "status": &seat.status,
+        "manager_account_id": seat.manager_account_id,
         "manager_session_id": seat.manager_session_id,
         "claimed_at": seat.claimed_at,
         "version": seat.version,
@@ -672,7 +788,7 @@ async fn load_seat(
     club_id: &str,
 ) -> Result<Option<SeatRow>, RequestError> {
     let seat = sqlx::query_as::<_, SeatRow>(
-        "SELECT club_id, status, manager_session_id, version
+        "SELECT club_id, status, manager_account_id, manager_session_id, version
          FROM world.seats
          WHERE world_id = $1 AND club_id = $2",
     )
@@ -713,6 +829,7 @@ struct WorldRow {
 struct SeatRow {
     club_id: String,
     status: String,
+    manager_account_id: Option<String>,
     manager_session_id: Option<String>,
     version: i64,
 }

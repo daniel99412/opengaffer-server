@@ -429,13 +429,17 @@ async fn load_clubs(db: &Database, world_id: &str) -> Result<HashMap<String, Clu
         .collect())
 }
 
-/// Clubs with a human seat (`status = 'human'` and a manager session).
+/// Clubs with a human seat (`status = 'human'` with a manager account or a
+/// legacy manager session).
 async fn human_clubs(db: &Database, world_id: &str) -> Result<HashSet<String>, RequestError> {
     Ok(db
         .list_seats(world_id)
         .await?
         .into_iter()
-        .filter(|seat| seat.status == "human" && seat.manager_session_id.is_some())
+        .filter(|seat| {
+            seat.status == "human"
+                && (seat.manager_account_id.is_some() || seat.manager_session_id.is_some())
+        })
         .map(|seat| seat.club_id)
         .collect())
 }

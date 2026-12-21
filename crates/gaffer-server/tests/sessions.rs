@@ -400,6 +400,7 @@ async fn claim_seat_reports_optimistic_conflicts(pool: PgPool) {
     assert_eq!(seats[1]["club_short_name"], "Zor");
     assert_eq!(seats[0]["status"], "ai");
     assert_eq!(seats[0]["version"], 1);
+    assert_eq!(seats[0]["manager_account_id"], Value::Null);
     assert_eq!(seats[0]["manager_session_id"], Value::Null);
 
     let claimed = result(
@@ -420,9 +421,15 @@ async fn claim_seat_reports_optimistic_conflicts(pool: PgPool) {
     assert_eq!(claimed["seat"]["club_short_name"], "Agu");
     assert_eq!(claimed["seat"]["status"], "human");
     assert_eq!(claimed["seat"]["version"], 2);
+    assert_eq!(
+        claimed["seat"]["manager_account_id"],
+        first["account"]["id"]
+    );
     assert_eq!(claimed["seat"]["manager_session_id"], first["session_id"]);
 
-    let stale = error(
+    // Re-claiming a club owned by the same account is idempotent, even with a
+    // stale expected_version: no new version bump.
+    let again = result(
         request(
             &pool,
             "clubs.claim",
@@ -435,11 +442,8 @@ async fn claim_seat_reports_optimistic_conflicts(pool: PgPool) {
         )
         .await,
     );
-    assert_eq!(stale.code, "conflict");
-    let details = stale.details.expect("conflict details");
-    assert_eq!(details["current_version"], 2);
-    assert_eq!(details["current_status"], "human");
-    assert_eq!(details["manager_session_id"], first["session_id"]);
+    assert_eq!(again["seat"]["version"], 2);
+    assert_eq!(again["seat"]["manager_account_id"], first["account"]["id"]);
 
     let taken = error(
         request(
@@ -455,6 +459,11 @@ async fn claim_seat_reports_optimistic_conflicts(pool: PgPool) {
         .await,
     );
     assert_eq!(taken.code, "conflict");
+    let details = taken.details.expect("conflict details");
+    assert_eq!(details["current_version"], 2);
+    assert_eq!(details["current_status"], "human");
+    assert_eq!(details["manager_account_id"], first["account"]["id"]);
+    assert_eq!(details["manager_session_id"], first["session_id"]);
 
     assert_eq!(
         error_code(
@@ -752,6 +761,324 @@ async fn seat_and_invite_reads_reject_unknown_worlds(pool: PgPool) {
         error_code(request(&pool, "world.invites", json!({ "world_id": UNKNOWN_WORLD })).await),
         "not_found"
     );
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn session_login_returns_a_new_session_and_errors_are_classified(pool: PgPool) {
+    let created = create_session(&pool, "Memo", "caballo-verde-1").await;
+    let account_id = created["account"]["id"].as_str().expect("account id");
+
+    let duplicate = error(
+        request(
+            &pool,
+            "session.create",
+            json!({ "display_name": " memo ", "password": "caballo-verde-2" }),
+        )
+        .await,
+    );
+    assert_eq!(duplicate.code, "conflict");
+    assert_eq!(duplicate.details.unwrap()["display_name"], "memo");
+
+    // Different display names are fine.
+    let other = create_session(&pool, "Otro", "caballo-verde-3").await;
+    assert_ne!(other["account"]["id"], account_id);
+
+    let wrong = error(
+        request(
+            &pool,
+            "session.login",
+            json!({ "display_name": "Memo", "password": "caballo-verde-2" }),
+        )
+        .await,
+    );
+    assert_eq!(wrong.code, "unauthorized");
+
+    let unknown = error(
+        request(
+            &pool,
+            "session.login",
+            json!({ "display_name": "Nadie", "password": "caballo-verde-1" }),
+        )
+        .await,
+    );
+    assert_eq!(unknown.code, "not_found");
+
+    let logged_in = result(
+        request(
+            &pool,
+            "session.login",
+            json!({ "display_name": "  MEMO ", "password": "caballo-verde-1" }),
+        )
+        .await,
+    );
+    assert_eq!(logged_in["account"]["id"], account_id);
+    assert_eq!(logged_in["account"]["display_name"], "Memo");
+    assert_ne!(logged_in["session_id"], created["session_id"]);
+    assert_ne!(logged_in["token"], created["token"]);
+    assert_eq!(
+        logged_in["token"].as_str().expect("token").len(),
+        64,
+        "token is 32 random bytes hex-encoded"
+    );
+    assert!(logged_in["expires_at"].is_string());
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn account_keeps_club_after_session_revocation_and_login(pool: PgPool) {
+    seed_world(&pool).await;
+    seed_clubs_and_seats(&pool).await;
+
+    let first = create_session(&pool, "Memo", "caballo-verde-1").await;
+    let account_id = first["account"]["id"].clone();
+    let first_token = token_of(&first);
+
+    let claimed = result(
+        request(
+            &pool,
+            "clubs.claim",
+            json!({
+                "world_id": WORLD,
+                "club_id": CLUB_A,
+                "expected_version": 1,
+                "token": first_token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(claimed["seat"]["manager_account_id"], account_id);
+    assert_eq!(claimed["seat"]["manager_session_id"], first["session_id"]);
+
+    result(request(&pool, "session.revoke", json!({ "token": first_token })).await);
+
+    let logged_in = result(
+        request(
+            &pool,
+            "session.login",
+            json!({ "display_name": "Memo", "password": "caballo-verde-1" }),
+        )
+        .await,
+    );
+    assert_eq!(logged_in["account"]["id"], account_id);
+    assert_ne!(logged_in["session_id"], first["session_id"]);
+    let second_token = token_of(&logged_in);
+
+    let seats = result(request(&pool, "world.seats", json!({ "world_id": WORLD })).await);
+    let seat_a = seats["seats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|seat| seat["club_id"] == CLUB_A)
+        .expect("club A seat");
+    assert_eq!(seat_a["status"], "human");
+    assert_eq!(seat_a["manager_account_id"], account_id);
+    assert_eq!(seat_a["manager_session_id"], first["session_id"]);
+
+    // The new session of the same account can act for the club without
+    // re-claiming. Passing the auth gate reaches the later validation error.
+    let eleven: Vec<String> = (0..11).map(|i| format!("player-{i}")).collect();
+    let tactics = error(
+        request(
+            &pool,
+            "tactics.set",
+            json!({
+                "world_id": WORLD,
+                "club_id": CLUB_A,
+                "formation": "4-4-2",
+                "player_ids": eleven,
+                "token": second_token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(tactics.code, "invalid_args");
+
+    let transfer = error(
+        request(
+            &pool,
+            "transfers.sign",
+            json!({
+                "world_id": WORLD,
+                "player_id": "01JB7Y6Q3M8ZC4R5T9V2K1X0P1",
+                "to_club_id": CLUB_A,
+                "fee_cents": 0,
+                "wage_cents": 1,
+                "years": 1,
+                "token": second_token,
+            }),
+        )
+        .await,
+    );
+    assert_ne!(transfer.code, "not_your_club");
+    assert_ne!(transfer.code, "lease_required");
+
+    let contract = error(
+        request(
+            &pool,
+            "contracts.release",
+            json!({
+                "world_id": WORLD,
+                "club_id": CLUB_A,
+                "player_id": "01JB7Y6Q3M8ZC4R5T9V2K1X0P1",
+                "token": second_token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(contract.code, "not_found");
+
+    // Another account cannot act for the club.
+    let rival = create_session(&pool, "Rival", "caballo-verde-2").await;
+    let rival_token = token_of(&rival);
+
+    let rival_tactics = error(
+        request(
+            &pool,
+            "tactics.set",
+            json!({
+                "world_id": WORLD,
+                "club_id": CLUB_A,
+                "formation": "4-4-2",
+                "player_ids": eleven,
+                "token": rival_token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(rival_tactics.code, "not_your_club");
+
+    let rival_transfer = error(
+        request(
+            &pool,
+            "transfers.sign",
+            json!({
+                "world_id": WORLD,
+                "player_id": "01JB7Y6Q3M8ZC4R5T9V2K1X0P1",
+                "to_club_id": CLUB_A,
+                "fee_cents": 0,
+                "wage_cents": 1,
+                "years": 1,
+                "token": rival_token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(rival_transfer.code, "not_your_club");
+
+    let rival_contract = error(
+        request(
+            &pool,
+            "contracts.release",
+            json!({
+                "world_id": WORLD,
+                "club_id": CLUB_A,
+                "player_id": "01JB7Y6Q3M8ZC4R5T9V2K1X0P1",
+                "token": rival_token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(rival_contract.code, "not_your_club");
+
+    // Claiming is still idempotent for the same account from the new session
+    // and still conflicts for the rival.
+    let claim_again = result(
+        request(
+            &pool,
+            "clubs.claim",
+            json!({
+                "world_id": WORLD,
+                "club_id": CLUB_A,
+                "expected_version": 1,
+                "token": second_token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(claim_again["seat"]["version"], 2);
+    assert_eq!(claim_again["seat"]["manager_account_id"], account_id);
+
+    let rival_claim = error(
+        request(
+            &pool,
+            "clubs.claim",
+            json!({
+                "world_id": WORLD,
+                "club_id": CLUB_A,
+                "expected_version": 2,
+                "token": rival_token,
+            }),
+        )
+        .await,
+    );
+    assert_eq!(rival_claim.code, "conflict");
+    let details = rival_claim.details.expect("conflict details");
+    assert_eq!(details["manager_account_id"], account_id);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn world_list_returns_your_clubs_for_a_valid_token(pool: PgPool) {
+    seed_world(&pool).await;
+    seed_clubs_and_seats(&pool).await;
+
+    let memo = create_session(&pool, "Memo", "caballo-verde-1").await;
+    let memo_token = token_of(&memo);
+    for (club, version) in [(CLUB_A, 1), (CLUB_B, 1)] {
+        result(
+            request(
+                &pool,
+                "clubs.claim",
+                json!({
+                    "world_id": WORLD,
+                    "club_id": club,
+                    "expected_version": version,
+                    "token": memo_token,
+                }),
+            )
+            .await,
+        );
+    }
+
+    let listed = result(request(&pool, "world.list", json!({ "token": memo_token })).await);
+    let world = listed["worlds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|world| world["id"] == WORLD)
+        .expect("world");
+    assert_eq!(
+        world["your_clubs"],
+        json!([
+            { "club_id": CLUB_A, "club_name": "Aguilas", "club_short_name": "Agu" },
+            { "club_id": CLUB_B, "club_name": "Zorros", "club_short_name": "Zor" },
+        ])
+    );
+
+    // Without a token, or with an invalid/revoked token, the method still
+    // succeeds and returns empty lists.
+    for args in [
+        json!({}),
+        json!({ "token": "nope" }),
+        json!({ "token": 123 }),
+    ] {
+        let listed = result(request(&pool, "world.list", args).await);
+        let world = listed["worlds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|world| world["id"] == WORLD)
+            .expect("world");
+        assert_eq!(world["your_clubs"], json!([]));
+    }
+
+    result(request(&pool, "session.revoke", json!({ "token": memo_token })).await);
+    let listed = result(request(&pool, "world.list", json!({ "token": memo_token })).await);
+    let world = listed["worlds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|world| world["id"] == WORLD)
+        .expect("world");
+    assert_eq!(world["your_clubs"], json!([]));
 }
 
 #[test]

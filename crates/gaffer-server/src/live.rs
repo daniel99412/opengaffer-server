@@ -226,7 +226,7 @@ pub(crate) async fn start_live_match(
 async fn match_start(db: &Database, args: &Value) -> Result<Value, RequestError> {
     let world_id = required_str(args, "world_id")?;
     let fixture_id = required_str(args, "fixture_id")?;
-    let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
+    let (session, account) = crate::session::authenticate(db, token_arg(args)?).await?;
 
     crate::market::ensure_world(db, world_id).await?;
 
@@ -235,7 +235,7 @@ async fn match_start(db: &Database, args: &Value) -> Result<Value, RequestError>
         .await?
         .ok_or_else(|| RequestError::not_found(format!("fixture not found: {fixture_id}")))?;
 
-    let auth = auth_snapshot(db, world_id, &session.id).await?;
+    let auth = auth_snapshot(db, world_id, &account.id, &session.id).await?;
     let control = resolve_control(&auth, &fixture)?;
 
     // Starting twice is idempotent: return the persisted current state.
@@ -299,7 +299,7 @@ async fn match_start(db: &Database, args: &Value) -> Result<Value, RequestError>
 async fn match_resume(db: &Database, args: &Value) -> Result<Value, RequestError> {
     let world_id = required_str(args, "world_id")?;
     let fixture_id = required_str(args, "fixture_id")?;
-    let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
+    let (session, account) = crate::session::authenticate(db, token_arg(args)?).await?;
     let minutes = minutes_arg(args)?;
     let pause_on_events = pause_on_events_arg(args)?;
     let expected_minute = expected_minute_arg(args)?;
@@ -325,7 +325,7 @@ async fn match_resume(db: &Database, args: &Value) -> Result<Value, RequestError
 
     let mut state = decode_state(&live.state_json)?;
 
-    let auth = auth_snapshot(db, world_id, &session.id).await?;
+    let auth = auth_snapshot(db, world_id, &account.id, &session.id).await?;
     let control = resolve_control(&auth, &fixture)?;
 
     // Optimistic concurrency: two clients pressing Play at once cannot both
@@ -458,7 +458,7 @@ async fn match_resume(db: &Database, args: &Value) -> Result<Value, RequestError
 async fn match_state(db: &Database, args: &Value) -> Result<Value, RequestError> {
     let world_id = required_str(args, "world_id")?;
     let fixture_id = required_str(args, "fixture_id")?;
-    let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
+    let (session, account) = crate::session::authenticate(db, token_arg(args)?).await?;
 
     crate::market::ensure_world(db, world_id).await?;
 
@@ -467,7 +467,7 @@ async fn match_state(db: &Database, args: &Value) -> Result<Value, RequestError>
         .await?
         .ok_or_else(|| RequestError::not_found(format!("fixture not found: {fixture_id}")))?;
 
-    let auth = auth_snapshot(db, world_id, &session.id).await?;
+    let auth = auth_snapshot(db, world_id, &account.id, &session.id).await?;
     let control = resolve_control(&auth, &fixture)?;
 
     if let Some(live) = db.load_live_match(world_id, fixture_id).await? {
@@ -506,7 +506,7 @@ async fn match_state(db: &Database, args: &Value) -> Result<Value, RequestError>
 async fn match_simulate(db: &Database, args: &Value) -> Result<Value, RequestError> {
     let world_id = required_str(args, "world_id")?;
     let fixture_id = required_str(args, "fixture_id")?;
-    let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
+    let (session, account) = crate::session::authenticate(db, token_arg(args)?).await?;
 
     crate::market::ensure_world(db, world_id).await?;
 
@@ -532,7 +532,7 @@ async fn match_simulate(db: &Database, args: &Value) -> Result<Value, RequestErr
 
     let mut state = decode_state(&live.state_json)?;
 
-    let auth = auth_snapshot(db, world_id, &session.id).await?;
+    let auth = auth_snapshot(db, world_id, &account.id, &session.id).await?;
     let control = resolve_control(&auth, &fixture)?;
 
     prune_unavailable(&mut state.home.players, &state.state);
@@ -910,20 +910,23 @@ async fn build_match_side(
     Ok((starters, bench, formation))
 }
 
-/// Loads the seats and lease the session currently owns.
+/// Loads the seats and lease the account/session currently owns.
 async fn auth_snapshot(
     db: &Database,
     world_id: &str,
+    account_id: &str,
     session_id: &str,
 ) -> Result<Auth, RequestError> {
     let seats = db.list_seats(world_id).await?;
     let mut owned = Vec::new();
     let mut human_clubs = HashSet::new();
     for seat in &seats {
-        if seat.status == "human" && seat.manager_session_id.is_some() {
+        if seat.status == "human"
+            && (seat.manager_account_id.is_some() || seat.manager_session_id.is_some())
+        {
             human_clubs.insert(seat.club_id.clone());
         }
-        if seat.status == "human" && seat.manager_session_id.as_deref() == Some(session_id) {
+        if crate::session::seat_owned_by(seat, account_id, session_id) {
             owned.push(seat.club_id.clone());
         }
     }

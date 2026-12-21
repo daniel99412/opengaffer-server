@@ -56,11 +56,11 @@ async fn contracts_renew(db: &Database, args: &Value) -> Result<Value, RequestEr
         )));
     }
 
-    let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
+    let (session, account) = crate::session::authenticate(db, token_arg(args)?).await?;
 
     market::ensure_world(db, world_id).await?;
     let club = load_club(db, world_id, club_id).await?;
-    transfers::authorize_club(db, world_id, club_id, &session.id).await?;
+    transfers::authorize_club(db, world_id, club_id, &account.id, &session.id).await?;
 
     let (_player, contract) = load_contracted_player(db, world_id, club_id, player_id).await?;
 
@@ -126,11 +126,11 @@ async fn contracts_release(db: &Database, args: &Value) -> Result<Value, Request
     let club_id = required_str(args, "club_id")?;
     let player_id = required_str(args, "player_id")?;
 
-    let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
+    let (session, account) = crate::session::authenticate(db, token_arg(args)?).await?;
 
     market::ensure_world(db, world_id).await?;
     load_club(db, world_id, club_id).await?;
-    transfers::authorize_club(db, world_id, club_id, &session.id).await?;
+    transfers::authorize_club(db, world_id, club_id, &account.id, &session.id).await?;
 
     let (player, contract) = load_contracted_player(db, world_id, club_id, player_id).await?;
 
