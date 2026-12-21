@@ -73,6 +73,22 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
 
     let (session, _account) = crate::session::authenticate(db, required_token(args)?).await?;
 
+    // An interactive match lives in `world.live_matches` until it reaches 90'.
+    // Advancing now would simulate that fixture one-shot and orphan the live
+    // state, so require the manager to finish (or keep playing) it first.
+    let live_fixtures: Vec<String> = sqlx::query_scalar(
+        "SELECT fixture_id FROM world.live_matches WHERE world_id = $1 ORDER BY fixture_id",
+    )
+    .bind(world_id)
+    .fetch_all(db.pool())
+    .await?;
+    if !live_fixtures.is_empty() {
+        return Err(RequestError::Conflict {
+            message: "finish the live match before advancing the round".to_owned(),
+            details: json!({ "fixture_ids": live_fixtures }),
+        });
+    }
+
     let world_exists: Option<String> =
         sqlx::query_scalar("SELECT id FROM control.worlds WHERE id = $1")
             .bind(world_id)
