@@ -33,6 +33,14 @@ impl Roller {
         self.rng.random_range(1..=90)
     }
 
+    /// Uniform minute inside the inclusive `low..=high` range.
+    pub(crate) fn minute_between(&mut self, low: u8, high: u8) -> u8 {
+        if low >= high {
+            return low;
+        }
+        self.rng.random_range(low..=high)
+    }
+
     /// Uniform integer in `0..bound`.
     pub(crate) fn below(&mut self, bound: u64) -> u64 {
         if bound == 0 {

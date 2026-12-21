@@ -18,6 +18,15 @@ pub(crate) struct Strength {
     pub(crate) defense: Option<f64>,
 }
 
+/// Selects the deterministic best eleven from a squad as owned snapshots.
+///
+/// Interactive match flows need the exact eleven the engine would choose so
+/// they can store it, show it and derive the bench. The selection itself is the
+/// same one [`crate::simulate`] performs internally.
+pub fn select_best_xi(team: &TeamSnapshot) -> Vec<PlayerSnapshot> {
+    select_xi(team).into_iter().cloned().collect()
+}
+
 /// Selects the best eleven from a squad.
 pub(crate) fn select_xi(team: &TeamSnapshot) -> Vec<&PlayerSnapshot> {
     const REQUIREMENTS: [(Position, usize); 4] = [

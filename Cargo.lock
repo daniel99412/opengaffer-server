@@ -442,6 +442,7 @@ dependencies = [
  "gaffer-rules",
  "gaffer-sim",
  "hex",
+ "serde",
  "serde_json",
  "sha2",
  "sqlx",

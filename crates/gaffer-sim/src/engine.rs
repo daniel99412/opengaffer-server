@@ -10,6 +10,10 @@ use crate::strength::{overall, select_xi, strengths};
 use crate::trace::{derive_seed, trace_hash};
 use crate::validate::validate;
 
+mod segment;
+
+pub use segment::{merge_segments, simulate_segment};
+
 /// Baseline expected goals per side before strength and venue adjustments.
 const BASE_GOALS: f64 = 1.30;
 /// Modest multiplicative home advantage on the home side's expected goals.

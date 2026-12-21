@@ -124,7 +124,6 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
     }
 
     let mut results = Vec::with_capacity(selected.len());
-    let mut outcomes = Vec::with_capacity(selected.len());
 
     for (round, fixtures) in group_by_round(selected) {
         // Snapshots are rebuilt per round so bans earned in round N are
@@ -198,15 +197,6 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
                 "away_scorers": &report.away_scorers,
                 "digest": &report.trace_hash,
             }));
-
-            outcomes.push(MatchOutcome {
-                fixture_id: fixture.id.clone(),
-                round: fixture.round,
-                home_club_id: fixture.home_club_id.clone(),
-                away_club_id: fixture.away_club_id.clone(),
-                home_goals: i64::from(report.home_goals),
-                away_goals: i64::from(report.away_goals),
-            });
         }
 
         // The round is complete now, so settle its discipline from the stored
@@ -229,6 +219,10 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
 
     let standings = recompute_standings(db, world_id, season_id, &clubs).await?;
 
+    // Settle the money over every result stored for the selected rounds, not
+    // just the fixtures simulated in this call. That keeps an interactive
+    // result finished through `match.resume` inside the normal round finances.
+    let outcomes = round_outcomes(db, world_id, season_id, &played_rounds).await?;
     apply_round_finances(db, world_id, season_id, &clubs, &outcomes).await?;
 
     for round in &played_rounds {
@@ -288,6 +282,34 @@ struct MatchOutcome {
     away_club_id: String,
     home_goals: i64,
     away_goals: i64,
+}
+
+/// Collects every stored result belonging to `rounds` so the round can be
+/// settled from persisted data.
+///
+/// This includes results finished interactively before `world.advance` ran:
+/// they were never financed at resume time, and the round they belong to is
+/// being settled exactly once here.
+async fn round_outcomes(
+    db: &Database,
+    world_id: &str,
+    season_id: &str,
+    rounds: &[i32],
+) -> Result<Vec<MatchOutcome>, RequestError> {
+    let results = db.list_season_results(world_id, season_id).await?;
+
+    Ok(results
+        .into_iter()
+        .filter(|result| rounds.contains(&result.round))
+        .map(|result| MatchOutcome {
+            fixture_id: result.fixture_id,
+            round: result.round,
+            home_club_id: result.home_club_id,
+            away_club_id: result.away_club_id,
+            home_goals: i64::from(result.home_goals),
+            away_goals: i64::from(result.away_goals),
+        })
+        .collect())
 }
 
 /// Writes a round's matchday income and wage expense to the ledger and applies
@@ -592,7 +614,7 @@ pub fn select_stored_eleven<'a>(
 }
 
 /// Maps a stored player row to the engine snapshot shape.
-fn snapshot_player(player: &Player) -> PlayerSnapshot {
+pub(crate) fn snapshot_player(player: &Player) -> PlayerSnapshot {
     PlayerSnapshot {
         id: player.id.clone(),
         name: player.name.clone(),
@@ -757,7 +779,7 @@ impl Stats {
 }
 
 /// Maps a database position spelling to the engine enum.
-fn position(value: &str) -> Position {
+pub(crate) fn position(value: &str) -> Position {
     match value {
         "goalkeeper" => Position::Goalkeeper,
         "defender" => Position::Defender,
@@ -768,7 +790,12 @@ fn position(value: &str) -> Position {
 
 /// Derives a deterministic match seed from the world, season, round and
 /// fixture ids plus the season seed.
-fn match_seed(world_id: &str, season_id: &str, season_seed: i64, fixture: &Fixture) -> u64 {
+pub(crate) fn match_seed(
+    world_id: &str,
+    season_id: &str,
+    season_seed: i64,
+    fixture: &Fixture,
+) -> u64 {
     let key = format!(
         "{world_id}|{season_id}|{season_seed}|{}|{}",
         fixture.round, fixture.id
