@@ -30,7 +30,7 @@ pub use repo::{
     CompetitionEdition, CompetitionEditionWithRules, NewCompetitionEdition, NewRuleSet, RuleSet,
     World, WorldRuleSet,
 };
-pub use session::{Account, Invite, Seat, Session, WorldLease};
+pub use session::{Account, Invite, OwnedClub, Seat, Session, WorldLease};
 pub use training::{NewPlayerProgress, NewTrainingSession, TrainingPlayerUpdate};
 pub use transfer::{NewSigning, SigningRecord};
 

@@ -74,14 +74,14 @@ async fn tactics_set(db: &Database, args: &Value) -> Result<Value, RequestError>
     }
     let player_ids = player_ids_arg(args)?;
 
-    let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
+    let (session, account) = crate::session::authenticate(db, token_arg(args)?).await?;
 
     crate::market::ensure_world(db, world_id).await?;
     db.load_club(world_id, club_id)
         .await?
         .ok_or_else(|| RequestError::not_found(format!("club not found: {club_id}")))?;
 
-    crate::transfers::authorize_club(db, world_id, club_id, &session.id).await?;
+    crate::transfers::authorize_club(db, world_id, club_id, &account.id, &session.id).await?;
 
     let players = db.list_players(world_id, club_id).await?;
     let lineup = resolve_lineup(&player_ids, &players)?;
