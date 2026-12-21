@@ -26,7 +26,22 @@ pub struct LiveMatch {
     pub updated_at: DateTime<Utc>,
 }
 
+/// An active matchday row in `world.matchdays`.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct Matchday {
+    /// Owning world.
+    pub world_id: String,
+    /// Season whose round is being played.
+    pub season_id: String,
+    /// League round currently in progress.
+    pub round: i32,
+    /// When the matchday was opened.
+    pub started_at: DateTime<Utc>,
+}
+
 const LIVE_MATCH_COLUMNS: &str = "world_id, fixture_id, state_json, created_at, updated_at";
+
+const MATCHDAY_COLUMNS: &str = "world_id, season_id, \"round\" AS \"round\", started_at";
 
 const MATCH_RESULT_COLUMNS: &str = "world_id, fixture_id, home_goals, away_goals, \
      report_json, digest, created_at";
@@ -83,6 +98,76 @@ impl Database {
         sqlx::query("DELETE FROM world.live_matches WHERE world_id = $1 AND fixture_id = $2")
             .bind(world_id)
             .bind(fixture_id)
+            .execute(self.pool())
+            .await?;
+
+        Ok(())
+    }
+
+    /// Lists every live match of a world, ordered by fixture id.
+    pub async fn list_live_matches(&self, world_id: &str) -> Result<Vec<LiveMatch>, DbError> {
+        let sql = format!(
+            "SELECT {LIVE_MATCH_COLUMNS} FROM world.live_matches
+             WHERE world_id = $1
+             ORDER BY fixture_id"
+        );
+
+        let live = sqlx::query_as::<_, LiveMatch>(&sql)
+            .bind(world_id)
+            .fetch_all(self.pool())
+            .await?;
+
+        Ok(live)
+    }
+
+    // ── matchdays ──────────────────────────────────────────────────────────
+
+    /// Loads the active matchday of a world, if any.
+    pub async fn load_matchday(&self, world_id: &str) -> Result<Option<Matchday>, DbError> {
+        let sql = format!("SELECT {MATCHDAY_COLUMNS} FROM world.matchdays WHERE world_id = $1");
+
+        let matchday = sqlx::query_as::<_, Matchday>(&sql)
+            .bind(world_id)
+            .fetch_optional(self.pool())
+            .await?;
+
+        Ok(matchday)
+    }
+
+    /// Opens the active matchday of a world.
+    ///
+    /// Returns [`DbError::Conflict`] when a matchday is already open, so two
+    /// concurrent requests cannot both start one.
+    pub async fn create_matchday(
+        &self,
+        world_id: &str,
+        season_id: &str,
+        round: i32,
+    ) -> Result<Matchday, DbError> {
+        let sql = format!(
+            "INSERT INTO world.matchdays (world_id, season_id, \"round\")
+             VALUES ($1, $2, $3)
+             ON CONFLICT (world_id) DO NOTHING
+             RETURNING {MATCHDAY_COLUMNS}"
+        );
+
+        let matchday = sqlx::query_as::<_, Matchday>(&sql)
+            .bind(world_id)
+            .bind(season_id)
+            .bind(round)
+            .fetch_optional(self.pool())
+            .await?;
+
+        matchday.ok_or_else(|| DbError::Conflict {
+            entity: "matchday",
+            id: world_id.to_owned(),
+        })
+    }
+
+    /// Closes the active matchday of a world, if present.
+    pub async fn delete_matchday(&self, world_id: &str) -> Result<(), DbError> {
+        sqlx::query("DELETE FROM world.matchdays WHERE world_id = $1")
+            .bind(world_id)
             .execute(self.pool())
             .await?;
 

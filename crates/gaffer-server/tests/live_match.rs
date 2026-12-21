@@ -290,8 +290,15 @@ async fn match_start_returns_kickoff_and_is_idempotent(pool: PgPool) {
     assert_eq!(started["away_lineup"].as_array().unwrap().len(), 11);
     assert_eq!(started["bench"].as_array().unwrap().len(), 3);
     assert_eq!(started["subs_left"], 3);
+    assert_eq!(started["subs_used"], 0);
+    assert_eq!(started["controlled_side"], "home");
+    assert_eq!(started["controlled_club_id"], club_id(0));
     assert_eq!(started["formation"], "4-4-2");
     assert_eq!(started["mentality"], "balanced");
+    assert_eq!(started["home_formation"], "4-4-2");
+    assert_eq!(started["away_formation"], "4-4-2");
+    assert_eq!(started["home_mentality"], "balanced");
+    assert_eq!(started["away_mentality"], "balanced");
     assert_eq!(started["events"], json!([]));
     assert_eq!(started["new_events"], json!([]));
     assert!(started["home_club_name"].is_string());
@@ -465,6 +472,9 @@ async fn formation_and_subs_apply_at_a_mid_match_pause(pool: PgPool) {
 
     assert_eq!(body["formation"], "4-3-3");
     assert_eq!(body["mentality"], "attacking");
+    assert_eq!(body["controlled_side"], "home");
+    assert_eq!(body["home_formation"], "4-3-3");
+    assert_eq!(body["away_formation"], "4-4-2");
     assert_eq!(body["subs_left"], 0);
     assert_eq!(body["subs_used"], 3);
 
@@ -492,6 +502,11 @@ async fn formation_and_subs_apply_at_a_mid_match_pause(pool: PgPool) {
     .unwrap();
     assert_eq!(state["home_tactics"]["formation"], "4-3-3");
     assert_eq!(state["home_tactics"]["mentality"], "attacking");
+    assert_eq!(state["home_subs_used"], 3);
+    assert_eq!(state["away_subs_used"], 0);
+    assert_eq!(state["version"], 2);
+    assert!(state.get("controlled_club_id").is_none());
+    assert!(state.get("subs_used").is_none());
 }
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]
@@ -937,6 +952,8 @@ async fn both_managers_receive_the_same_pitch_snapshot(pool: PgPool) {
     assert_eq!(second["status"], "in_play");
     assert_eq!(first["minute"], second["minute"]);
     assert_eq!(first["pitch"], second["pitch"]);
+    assert_eq!(first["controlled_side"], "home");
+    assert_eq!(second["controlled_side"], "away");
     assert_pitch_shape(&first["pitch"], 0);
 }
 

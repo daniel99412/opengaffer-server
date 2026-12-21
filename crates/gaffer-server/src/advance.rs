@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::service::RequestError;
 
 /// Request methods served by this module.
-pub const METHODS: &[&str] = &["world.advance"];
+pub const METHODS: &[&str] = &["world.advance", "world.matchday"];
 
 /// Maximum number of matchdays a single request may play.
 const MAX_ROUNDS: usize = 100;
@@ -60,6 +60,7 @@ pub fn is_method(name: &str) -> bool {
 pub async fn handle(db: &Database, name: &str, args: &Value) -> Result<Value, RequestError> {
     match name {
         "world.advance" => world_advance(db, args).await,
+        "world.matchday" => world_matchday(db, args).await,
         other => Err(RequestError::Internal(format!(
             "request method not routed: {other}"
         ))),
@@ -73,15 +74,24 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
 
     let (session, _account) = crate::session::authenticate(db, required_token(args)?).await?;
 
+    // A matchday in progress owns the round until its live matches finish and
+    // the round is closed; advancing now would skip the matchday lifecycle.
+    if let Some(matchday) = db.load_matchday(world_id).await? {
+        return Err(RequestError::conflict(
+            "matchday in progress: finish the live matches first",
+            json!({ "season_id": matchday.season_id, "round": matchday.round }),
+        ));
+    }
+
     // An interactive match lives in `world.live_matches` until it reaches 90'.
     // Advancing now would simulate that fixture one-shot and orphan the live
     // state, so require the manager to finish (or keep playing) it first.
-    let live_fixtures: Vec<String> = sqlx::query_scalar(
-        "SELECT fixture_id FROM world.live_matches WHERE world_id = $1 ORDER BY fixture_id",
-    )
-    .bind(world_id)
-    .fetch_all(db.pool())
-    .await?;
+    let live_fixtures: Vec<String> = db
+        .list_live_matches(world_id)
+        .await?
+        .into_iter()
+        .map(|live| live.fixture_id)
+        .collect();
     if !live_fixtures.is_empty() {
         return Err(RequestError::Conflict {
             message: "finish the live match before advancing the round".to_owned(),
@@ -116,121 +126,21 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
     }
 
     let (selected, played_rounds) = select_rounds(unplayed, rounds);
-
-    let clubs: HashMap<String, Club> = db
-        .list_clubs(world_id)
-        .await?
-        .into_iter()
-        .map(|club| (club.id.clone(), club))
-        .collect();
-
-    // Every club that appears in a round, even one whose fixture was already
-    // stored before this call. They all served (or played) the matchday, so
-    // their bans must be decremented exactly once when the round is settled.
-    let mut round_clubs: BTreeMap<i32, BTreeSet<String>> = BTreeMap::new();
-    for fixture in db.list_fixtures(world_id, season_id).await? {
-        round_clubs
-            .entry(fixture.round)
-            .or_default()
-            .insert(fixture.home_club_id);
-        round_clubs
-            .entry(fixture.round)
-            .or_default()
-            .insert(fixture.away_club_id);
-    }
+    let clubs = load_clubs(db, world_id).await?;
 
     let mut results = Vec::with_capacity(selected.len());
 
     for (round, fixtures) in group_by_round(selected) {
         // Snapshots are rebuilt per round so bans earned in round N are
         // already visible when round N+1 picks its eleven.
-        let mut snapshots: HashMap<String, TeamSnapshot> = HashMap::new();
-        for fixture in &fixtures {
-            for club_id in [&fixture.home_club_id, &fixture.away_club_id] {
-                if snapshots.contains_key(club_id) {
-                    continue;
-                }
-                let club = clubs.get(club_id).ok_or_else(|| {
-                    RequestError::Internal(format!("club not found in world {world_id}: {club_id}"))
-                })?;
-                let snapshot = build_team_snapshot(db, world_id, season_id, club).await?;
-                snapshots.insert(club_id.clone(), snapshot);
-            }
-        }
+        let round_results =
+            simulate_round_fixtures(db, world_id, season_id, season.seed, &clubs, &fixtures)
+                .await?;
+        results.extend(round_results);
 
-        for fixture in &fixtures {
-            let home = snapshots
-                .get(&fixture.home_club_id)
-                .cloned()
-                .ok_or_else(|| {
-                    RequestError::Internal(format!(
-                        "home snapshot missing for fixture {}",
-                        fixture.id
-                    ))
-                })?;
-            let away = snapshots
-                .get(&fixture.away_club_id)
-                .cloned()
-                .ok_or_else(|| {
-                    RequestError::Internal(format!(
-                        "away snapshot missing for fixture {}",
-                        fixture.id
-                    ))
-                })?;
-
-            let seed = match_seed(world_id, season_id, season.seed, fixture);
-            let report = simulate(&MatchInput { home, away, seed }).map_err(|error| {
-                RequestError::Internal(format!("match simulation failed: {error}"))
-            })?;
-
-            let report_json = serde_json::to_value(&report).map_err(|error| {
-                RequestError::Internal(format!("cannot serialise match report: {error}"))
-            })?;
-
-            db.record_match_result(
-                world_id,
-                &NewMatchResult {
-                    fixture_id: fixture.id.clone(),
-                    home_goals: i16::from(report.home_goals),
-                    away_goals: i16::from(report.away_goals),
-                    report_json,
-                    digest: report.trace_hash.clone(),
-                },
-            )
-            .await?;
-
-            results.push(json!({
-                "fixture_id": &fixture.id,
-                "round": fixture.round,
-                "leg": fixture.leg,
-                "home_club_id": &fixture.home_club_id,
-                "away_club_id": &fixture.away_club_id,
-                "home_club_name": clubs.get(&fixture.home_club_id).map(|club| &club.name),
-                "away_club_name": clubs.get(&fixture.away_club_id).map(|club| &club.name),
-                "home_goals": report.home_goals,
-                "away_goals": report.away_goals,
-                "home_scorers": &report.home_scorers,
-                "away_scorers": &report.away_scorers,
-                "digest": &report.trace_hash,
-            }));
-        }
-
-        // The round is complete now, so settle its discipline from the stored
-        // reports. Decrementing the playing clubs happens inside the same
-        // transaction before this round's new bans are inserted.
-        let tallies = db.round_card_tallies(world_id, season_id, round).await?;
-        let playing_clubs: Vec<String> = round_clubs
-            .get(&round)
-            .map(|clubs| clubs.iter().cloned().collect())
-            .unwrap_or_default();
-        db.apply_round_discipline(world_id, season_id, &playing_clubs, &tallies)
-            .await?;
-
-        // Injuries settle from the same stored reports. Old injuries tick down
-        // for the clubs that played, then this round's new injuries are added,
-        // so a knock in round N applies from round N+1.
-        db.apply_round_injuries(world_id, season_id, &playing_clubs, round)
-            .await?;
+        // The round is complete now, so settle its discipline and injuries from
+        // the stored reports.
+        settle_round_discipline_and_injuries(db, world_id, season_id, round).await?;
     }
 
     let standings = recompute_standings(db, world_id, season_id, &clubs).await?;
@@ -242,29 +152,7 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
     apply_round_finances(db, world_id, season_id, &clubs, &outcomes).await?;
 
     for round in &played_rounds {
-        // Keep the event payload small enough for pg_notify's 8000-byte limit:
-        // the goal line is enough to render a scoreboard.
-        let round_results: Vec<Value> = results
-            .iter()
-            .filter(|result| result.get("round").and_then(Value::as_i64) == Some(i64::from(*round)))
-            .map(|result| {
-                json!({
-                    "fixture_id": result.get("fixture_id"),
-                    "home_club_id": result.get("home_club_id"),
-                    "away_club_id": result.get("away_club_id"),
-                    "home_goals": result.get("home_goals"),
-                    "away_goals": result.get("away_goals"),
-                })
-            })
-            .collect();
-
-        crate::events::emit(
-            db,
-            world_id,
-            "round.played",
-            json!({ "round": round, "results": round_results }),
-        )
-        .await;
+        emit_round_played_event(db, world_id, *round, &results).await;
     }
 
     Ok(json!({
@@ -274,6 +162,474 @@ async fn world_advance(db: &Database, args: &Value) -> Result<Value, RequestErro
         "results": results,
         "standings": standings,
     }))
+}
+
+async fn world_matchday(db: &Database, args: &Value) -> Result<Value, RequestError> {
+    let world_id = required_str(args, "world_id")?;
+    let season_id = required_str(args, "season_id")?;
+    let (session, _account) = crate::session::authenticate(db, required_token(args)?).await?;
+
+    crate::market::ensure_world(db, world_id).await?;
+
+    let season = db
+        .load_season(world_id, season_id)
+        .await?
+        .ok_or_else(|| RequestError::not_found(format!("season not found: {season_id}")))?;
+
+    // Only the current host lease owner may open a matchday.
+    crate::session::ensure_host_lease(db, world_id, &session.id).await?;
+
+    if let Some(matchday) = db.load_matchday(world_id).await? {
+        return Err(RequestError::conflict(
+            "matchday already in progress",
+            json!({ "season_id": matchday.season_id, "round": matchday.round }),
+        ));
+    }
+
+    let live: Vec<String> = db
+        .list_live_matches(world_id)
+        .await?
+        .into_iter()
+        .map(|live| live.fixture_id)
+        .collect();
+    if !live.is_empty() {
+        return Err(RequestError::conflict(
+            "finish the live match before starting a matchday",
+            json!({ "fixture_ids": live }),
+        ));
+    }
+
+    let unplayed = db.list_unplayed_fixtures(world_id, season_id).await?;
+    if unplayed.is_empty() {
+        return Err(RequestError::season_complete(format!(
+            "season has no unplayed fixtures: {season_id}"
+        )));
+    }
+
+    let season_fixtures = db.list_fixtures(world_id, season_id).await?;
+    let has_league_rounds = season_fixtures
+        .iter()
+        .any(|fixture| fixture.round < KNOCKOUT_ROUND_START);
+    let candidates: Vec<Fixture> = if has_league_rounds {
+        unplayed
+            .into_iter()
+            .filter(|fixture| fixture.round < KNOCKOUT_ROUND_START)
+            .collect()
+    } else {
+        unplayed
+    };
+    if candidates.is_empty() {
+        return Err(RequestError::season_complete(format!(
+            "season has no unplayed league fixtures: {season_id}"
+        )));
+    }
+
+    let round = candidates
+        .iter()
+        .map(|fixture| fixture.round)
+        .min()
+        .ok_or_else(|| RequestError::Internal("no matchday round available".to_owned()))?;
+    let round_unplayed: Vec<Fixture> = candidates
+        .into_iter()
+        .filter(|fixture| fixture.round == round)
+        .collect();
+
+    let human = human_clubs(db, world_id).await?;
+    let human_fixtures: Vec<Fixture> = round_unplayed
+        .iter()
+        .filter(|fixture| {
+            human.contains(&fixture.home_club_id) || human.contains(&fixture.away_club_id)
+        })
+        .cloned()
+        .collect();
+    let clubs = load_clubs(db, world_id).await?;
+
+    // No human club plays this round: behave exactly like one `world.advance`.
+    if human_fixtures.is_empty() {
+        let results = simulate_round_fixtures(
+            db,
+            world_id,
+            season_id,
+            season.seed,
+            &clubs,
+            &round_unplayed,
+        )
+        .await?;
+        settle_round_discipline_and_injuries(db, world_id, season_id, round).await?;
+        let standings = recompute_standings(db, world_id, season_id, &clubs).await?;
+        settle_round_finances(db, world_id, season_id, round, &clubs).await?;
+        emit_round_played_event(db, world_id, round, &results).await;
+
+        return Ok(json!({
+            "world_id": world_id,
+            "season_id": season_id,
+            "status": "completed",
+            "round": round,
+            "results": results,
+            "standings": standings,
+        }));
+    }
+
+    // Open the matchday row first so concurrent calls conflict before any live
+    // match is created.
+    db.create_matchday(world_id, season_id, round)
+        .await
+        .map_err(|error| match error {
+            gaffer_db::DbError::Conflict { .. } => RequestError::conflict(
+                "matchday already in progress",
+                json!({ "season_id": season_id, "round": round }),
+            ),
+            other => other.into(),
+        })?;
+
+    let mut live_fixtures = Vec::with_capacity(human_fixtures.len());
+    let mut live_fixture_ids: Vec<String> = Vec::with_capacity(human_fixtures.len());
+    for fixture in &human_fixtures {
+        match crate::live::start_live_match(db, world_id, fixture, season.seed).await {
+            Ok(state) => {
+                let (home_name, away_name) = state.club_names();
+                live_fixture_ids.push(fixture.id.clone());
+                live_fixtures.push(json!({
+                    "fixture_id": &fixture.id,
+                    "home_club_id": &fixture.home_club_id,
+                    "home_club_name": home_name,
+                    "away_club_id": &fixture.away_club_id,
+                    "away_club_name": away_name,
+                }));
+            }
+            Err(error) => {
+                // Roll back the partial matchday so the world is not stuck.
+                for id in &live_fixture_ids {
+                    let _ = db.delete_live_match(world_id, id).await;
+                }
+                let _ = db.delete_matchday(world_id).await;
+                return Err(error);
+            }
+        }
+    }
+
+    crate::events::emit(
+        db,
+        world_id,
+        "matchday.started",
+        json!({
+            "season_id": season_id,
+            "round": round,
+            "live_fixture_ids": &live_fixture_ids,
+        }),
+    )
+    .await;
+    for fixture in &human_fixtures {
+        crate::events::emit(
+            db,
+            world_id,
+            "match.started",
+            json!({
+                "fixture_id": &fixture.id,
+                "minute": 0,
+                "home_goals": 0,
+                "away_goals": 0,
+                "round": fixture.round,
+            }),
+        )
+        .await;
+    }
+
+    Ok(json!({
+        "world_id": world_id,
+        "season_id": season_id,
+        "status": "matchday",
+        "round": round,
+        "live_fixtures": live_fixtures,
+    }))
+}
+
+/// Closes the active matchday once its last live match has finished.
+///
+/// Simulates the round's remaining unplayed fixtures (AI fixtures and any human
+/// fixture whose result is still missing), settles discipline, injuries and
+/// finances, rebuilds standings, deletes the matchday row and emits
+/// `round.played` and `matchday.finished`. Returns `true` when a matchday was
+/// closed, `false` when there was no active matchday or another live match is
+/// still open.
+pub(crate) async fn close_matchday_if_ready(
+    db: &Database,
+    world_id: &str,
+) -> Result<bool, RequestError> {
+    let Some(matchday) = db.load_matchday(world_id).await? else {
+        return Ok(false);
+    };
+    if !db.list_live_matches(world_id).await?.is_empty() {
+        return Ok(false);
+    }
+
+    let clubs = load_clubs(db, world_id).await?;
+    let season = db
+        .load_season(world_id, &matchday.season_id)
+        .await?
+        .ok_or_else(|| {
+            RequestError::not_found(format!("season not found: {}", matchday.season_id))
+        })?;
+
+    let unplayed: Vec<Fixture> = db
+        .list_unplayed_fixtures(world_id, &matchday.season_id)
+        .await?
+        .into_iter()
+        .filter(|fixture| fixture.round == matchday.round)
+        .collect();
+    simulate_round_fixtures(
+        db,
+        world_id,
+        &matchday.season_id,
+        season.seed,
+        &clubs,
+        &unplayed,
+    )
+    .await?;
+
+    settle_round_discipline_and_injuries(db, world_id, &matchday.season_id, matchday.round).await?;
+    let _standings = recompute_standings(db, world_id, &matchday.season_id, &clubs).await?;
+    settle_round_finances(db, world_id, &matchday.season_id, matchday.round, &clubs).await?;
+
+    let live_fixture_ids =
+        human_fixture_ids(db, world_id, &matchday.season_id, matchday.round).await?;
+    db.delete_matchday(world_id).await?;
+
+    let round_results =
+        stored_round_results(db, world_id, &matchday.season_id, matchday.round).await?;
+    crate::events::emit(
+        db,
+        world_id,
+        "round.played",
+        json!({ "round": matchday.round, "results": round_results }),
+    )
+    .await;
+    crate::events::emit(
+        db,
+        world_id,
+        "matchday.finished",
+        json!({
+            "season_id": &matchday.season_id,
+            "round": matchday.round,
+            "live_fixture_ids": live_fixture_ids,
+        }),
+    )
+    .await;
+
+    Ok(true)
+}
+
+/// Loads a world's clubs keyed by id.
+async fn load_clubs(db: &Database, world_id: &str) -> Result<HashMap<String, Club>, RequestError> {
+    Ok(db
+        .list_clubs(world_id)
+        .await?
+        .into_iter()
+        .map(|club| (club.id.clone(), club))
+        .collect())
+}
+
+/// Clubs with a human seat (`status = 'human'` and a manager session).
+async fn human_clubs(db: &Database, world_id: &str) -> Result<HashSet<String>, RequestError> {
+    Ok(db
+        .list_seats(world_id)
+        .await?
+        .into_iter()
+        .filter(|seat| seat.status == "human" && seat.manager_session_id.is_some())
+        .map(|seat| seat.club_id)
+        .collect())
+}
+
+/// Fixture ids of a round that involve at least one human-managed club.
+async fn human_fixture_ids(
+    db: &Database,
+    world_id: &str,
+    season_id: &str,
+    round: i32,
+) -> Result<Vec<String>, RequestError> {
+    let human = human_clubs(db, world_id).await?;
+    let mut ids = Vec::new();
+    for fixture in db.list_fixtures(world_id, season_id).await? {
+        if fixture.round == round
+            && (human.contains(&fixture.home_club_id) || human.contains(&fixture.away_club_id))
+        {
+            ids.push(fixture.id);
+        }
+    }
+    Ok(ids)
+}
+
+/// Stored results of a round shaped for the `round.played` event payload.
+async fn stored_round_results(
+    db: &Database,
+    world_id: &str,
+    season_id: &str,
+    round: i32,
+) -> Result<Vec<Value>, RequestError> {
+    let results = db.list_season_results(world_id, season_id).await?;
+    Ok(results
+        .into_iter()
+        .filter(|result| result.round == round)
+        .map(|result| {
+            json!({
+                "fixture_id": result.fixture_id,
+                "home_club_id": result.home_club_id,
+                "away_club_id": result.away_club_id,
+                "home_goals": result.home_goals,
+                "away_goals": result.away_goals,
+            })
+        })
+        .collect())
+}
+
+/// Simulates every fixture in `fixtures`, persists its result and returns the
+/// result entries in the same shape `world.advance` reports.
+async fn simulate_round_fixtures(
+    db: &Database,
+    world_id: &str,
+    season_id: &str,
+    season_seed: i64,
+    clubs: &HashMap<String, Club>,
+    fixtures: &[Fixture],
+) -> Result<Vec<Value>, RequestError> {
+    // Snapshots are rebuilt per call so bans earned in round N are already
+    // visible when round N+1 picks its eleven.
+    let mut snapshots: HashMap<String, TeamSnapshot> = HashMap::new();
+    for fixture in fixtures {
+        for club_id in [&fixture.home_club_id, &fixture.away_club_id] {
+            if snapshots.contains_key(club_id) {
+                continue;
+            }
+            let club = clubs.get(club_id).ok_or_else(|| {
+                RequestError::Internal(format!("club not found in world {world_id}: {club_id}"))
+            })?;
+            let snapshot = build_team_snapshot(db, world_id, season_id, club).await?;
+            snapshots.insert(club_id.clone(), snapshot);
+        }
+    }
+
+    let mut results = Vec::with_capacity(fixtures.len());
+    for fixture in fixtures {
+        let home = snapshots
+            .get(&fixture.home_club_id)
+            .cloned()
+            .ok_or_else(|| {
+                RequestError::Internal(format!("home snapshot missing for fixture {}", fixture.id))
+            })?;
+        let away = snapshots
+            .get(&fixture.away_club_id)
+            .cloned()
+            .ok_or_else(|| {
+                RequestError::Internal(format!("away snapshot missing for fixture {}", fixture.id))
+            })?;
+
+        let seed = match_seed(world_id, season_id, season_seed, fixture);
+        let report = simulate(&MatchInput { home, away, seed })
+            .map_err(|error| RequestError::Internal(format!("match simulation failed: {error}")))?;
+
+        let report_json = serde_json::to_value(&report).map_err(|error| {
+            RequestError::Internal(format!("cannot serialise match report: {error}"))
+        })?;
+
+        db.record_match_result(
+            world_id,
+            &NewMatchResult {
+                fixture_id: fixture.id.clone(),
+                home_goals: i16::from(report.home_goals),
+                away_goals: i16::from(report.away_goals),
+                report_json,
+                digest: report.trace_hash.clone(),
+            },
+        )
+        .await?;
+
+        results.push(json!({
+            "fixture_id": &fixture.id,
+            "round": fixture.round,
+            "leg": fixture.leg,
+            "home_club_id": &fixture.home_club_id,
+            "away_club_id": &fixture.away_club_id,
+            "home_club_name": clubs.get(&fixture.home_club_id).map(|club| &club.name),
+            "away_club_name": clubs.get(&fixture.away_club_id).map(|club| &club.name),
+            "home_goals": report.home_goals,
+            "away_goals": report.away_goals,
+            "home_scorers": &report.home_scorers,
+            "away_scorers": &report.away_scorers,
+            "digest": &report.trace_hash,
+        }));
+    }
+
+    Ok(results)
+}
+
+/// Settles a round's discipline and injuries from its stored match reports.
+///
+/// Every club that appears in a fixture of the round counts as having played,
+/// even if its fixture was finished interactively before the round closed.
+async fn settle_round_discipline_and_injuries(
+    db: &Database,
+    world_id: &str,
+    season_id: &str,
+    round: i32,
+) -> Result<(), RequestError> {
+    let mut playing: BTreeSet<String> = BTreeSet::new();
+    for fixture in db.list_fixtures(world_id, season_id).await? {
+        if fixture.round == round {
+            playing.insert(fixture.home_club_id);
+            playing.insert(fixture.away_club_id);
+        }
+    }
+    let playing_clubs: Vec<String> = playing.into_iter().collect();
+
+    let tallies = db.round_card_tallies(world_id, season_id, round).await?;
+    db.apply_round_discipline(world_id, season_id, &playing_clubs, &tallies)
+        .await?;
+
+    // Injuries settle from the same stored reports. Old injuries tick down for
+    // the clubs that played, then this round's new injuries are added, so a
+    // knock in round N applies from round N+1.
+    db.apply_round_injuries(world_id, season_id, &playing_clubs, round)
+        .await?;
+    Ok(())
+}
+
+/// Applies a single round's finances from every result stored for that round.
+async fn settle_round_finances(
+    db: &Database,
+    world_id: &str,
+    season_id: &str,
+    round: i32,
+    clubs: &HashMap<String, Club>,
+) -> Result<(), RequestError> {
+    let outcomes = round_outcomes(db, world_id, season_id, &[round]).await?;
+    apply_round_finances(db, world_id, season_id, clubs, &outcomes).await
+}
+
+/// Emits the `round.played` event for a round from its result entries.
+async fn emit_round_played_event(db: &Database, world_id: &str, round: i32, results: &[Value]) {
+    // Keep the event payload small enough for pg_notify's 8000-byte limit:
+    // the goal line is enough to render a scoreboard.
+    let round_results: Vec<Value> = results
+        .iter()
+        .filter(|result| result.get("round").and_then(Value::as_i64) == Some(i64::from(round)))
+        .map(|result| {
+            json!({
+                "fixture_id": result.get("fixture_id"),
+                "home_club_id": result.get("home_club_id"),
+                "away_club_id": result.get("away_club_id"),
+                "home_goals": result.get("home_goals"),
+                "away_goals": result.get("away_goals"),
+            })
+        })
+        .collect();
+
+    crate::events::emit(
+        db,
+        world_id,
+        "round.played",
+        json!({ "round": round, "results": round_results }),
+    )
+    .await;
 }
 
 /// Groups a schedule-ordered fixture list into consecutive matchdays.
