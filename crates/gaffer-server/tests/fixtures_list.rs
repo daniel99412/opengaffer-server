@@ -175,12 +175,14 @@ async fn lists_played_and_scheduled_fixtures_in_order(pool: PgPool) {
     assert_eq!(played["away_club_name"], "Zorros");
     assert_eq!(played["home_goals"], 2);
     assert_eq!(played["away_goals"], 1);
+    assert_eq!(played["live"], false);
 
     let scheduled = &fixtures[2];
     assert_eq!(scheduled["status"], "scheduled");
     assert_eq!(scheduled["played"], false);
     assert_eq!(scheduled["home_goals"], Value::Null);
     assert_eq!(scheduled["away_goals"], Value::Null);
+    assert_eq!(scheduled["live"], false);
 
     // Played is derived from the result row, not the persisted status column.
     let stale = &fixtures[3];
@@ -188,6 +190,51 @@ async fn lists_played_and_scheduled_fixtures_in_order(pool: PgPool) {
     assert_eq!(stale["played"], true);
     assert_eq!(stale["home_goals"], 0);
     assert_eq!(stale["away_goals"], 0);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn marks_fixtures_with_a_live_match_row_as_live(pool: PgPool) {
+    seed(&pool).await;
+
+    sqlx::query(
+        "INSERT INTO world.live_matches (world_id, fixture_id, state_json)
+         VALUES ($1, $2, $3)",
+    )
+    .bind(WORLD)
+    .bind(FIX_SCHEDULED)
+    .bind(json!({ "fixture_id": FIX_SCHEDULED }))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let value = result(request(&pool, json!({ "world_id": WORLD, "season_id": SEASON_NEW })).await);
+    let fixtures = value["fixtures"].as_array().unwrap();
+    for fixture in fixtures {
+        let expected = fixture["fixture_id"] == FIX_SCHEDULED;
+        assert_eq!(
+            fixture["live"], expected,
+            "fixture {} live mismatch",
+            fixture["fixture_id"]
+        );
+    }
+    assert_eq!(fixtures[0]["live"], false);
+    assert_eq!(fixtures[2]["fixture_id"], FIX_SCHEDULED);
+    assert_eq!(fixtures[2]["live"], true);
+
+    let played = result(
+        request(
+            &pool,
+            json!({ "world_id": WORLD, "season_id": SEASON_NEW, "status": "played" }),
+        )
+        .await,
+    );
+    assert!(
+        played["fixtures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|fixture| fixture["live"] == false)
+    );
 }
 
 #[sqlx::test(migrations = "../gaffer-db/migrations")]

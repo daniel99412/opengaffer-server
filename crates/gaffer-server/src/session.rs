@@ -10,7 +10,9 @@ use argon2::Argon2;
 use argon2::password_hash::rand_core::{OsRng, RngCore};
 use argon2::password_hash::{PasswordHasher, SaltString};
 use chrono::{DateTime, Duration, Utc};
-use gaffer_db::{Account, Database, DbError, Invite, Seat, Session as StoredSession};
+use std::collections::HashMap;
+
+use gaffer_db::{Account, Club, Database, DbError, Invite, Seat, Session as StoredSession};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use ulid::Ulid;
@@ -203,10 +205,19 @@ async fn world_seats(db: &Database, args: &Value) -> Result<Value, RequestError>
     let world_id = required_str(args, "world_id")?;
     let world = load_world(db, world_id).await?;
     let seats = db.list_seats(&world.id).await?;
+    let clubs: HashMap<String, Club> = db
+        .list_clubs(&world.id)
+        .await?
+        .into_iter()
+        .map(|club| (club.id.clone(), club))
+        .collect();
 
     Ok(json!({
         "world_id": world.id,
-        "seats": seats.iter().map(seat_value).collect::<Vec<_>>(),
+        "seats": seats
+            .iter()
+            .map(|seat| seat_value(seat, clubs.get(&seat.club_id)))
+            .collect::<Vec<_>>(),
     }))
 }
 
@@ -245,9 +256,11 @@ async fn clubs_claim(db: &Database, args: &Value) -> Result<Value, RequestError>
             )
             .await;
 
+            let club = db.load_club(&world.id, &seat.club_id).await?;
+
             Ok(json!({
                 "world_id": world.id,
-                "seat": seat_value(&seat),
+                "seat": seat_value(&seat, club.as_ref()),
             }))
         }
         Err(DbError::Conflict { .. }) => match load_seat(db, &world.id, club_id).await? {
@@ -476,10 +489,12 @@ fn account_value(account: &Account) -> Value {
     })
 }
 
-fn seat_value(seat: &Seat) -> Value {
+fn seat_value(seat: &Seat, club: Option<&Club>) -> Value {
     json!({
         "world_id": &seat.world_id,
         "club_id": &seat.club_id,
+        "club_name": club.map(|club| club.name.as_str()),
+        "club_short_name": club.map(|club| club.short_name.as_str()),
         "status": &seat.status,
         "manager_session_id": seat.manager_session_id,
         "claimed_at": seat.claimed_at,
