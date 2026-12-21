@@ -609,6 +609,8 @@ async fn invalid_formation_and_minutes_are_rejected(pool: PgPool) {
         json!({ "minutes": 0 }),
         json!({ "minutes": 16 }),
         json!({ "mentality": "ultra" }),
+        json!({ "pause_on_events": "no" }),
+        json!({ "pause_on_events": 0 }),
     ] {
         assert_eq!(
             error_code(request(&pool, "match.resume", resume_args(&token, 0, extra),).await,),
@@ -739,6 +741,203 @@ async fn advance_is_blocked_while_a_live_match_is_open(pool: PgPool) {
     assert_eq!(error_code(body), "conflict");
     assert_eq!(live_count(&pool).await, 1);
     assert_eq!(result_count(&pool).await, 0);
+}
+
+fn assert_pitch_shape(pitch: &Value, expected_minute: u64) {
+    assert_eq!(pitch["minute"].as_u64(), Some(expected_minute));
+    assert!(matches!(
+        pitch["possession"].as_str(),
+        Some("home" | "away")
+    ));
+    for coordinate in [&pitch["ball"]["x"], &pitch["ball"]["y"]] {
+        let value = coordinate.as_f64().expect("ball coordinate");
+        assert!(value.is_finite());
+        assert!((0.0..=100.0).contains(&value));
+    }
+
+    let players = pitch["players"].as_array().expect("pitch players");
+    assert!(players.len() <= 22);
+    let mut home_count = 0;
+    let mut away_count = 0;
+    let mut ids = std::collections::HashSet::new();
+    for player in players {
+        let id = player["player_id"].as_str().expect("player_id");
+        assert!(ids.insert(id.to_owned()), "duplicate pitch player {id}");
+        match player["team"].as_str() {
+            Some("home") => home_count += 1,
+            Some("away") => away_count += 1,
+            other => panic!("unexpected team {other:?}"),
+        }
+        assert!(matches!(
+            player["role"].as_str(),
+            Some("gk" | "def" | "mid" | "fwd")
+        ));
+        for coordinate in [&player["x"], &player["y"]] {
+            let value = coordinate.as_f64().expect("player coordinate");
+            assert!(value.is_finite());
+            assert!((0.0..=100.0).contains(&value));
+        }
+    }
+    assert!(home_count <= 11);
+    assert!(away_count <= 11);
+}
+
+fn assert_pitch_excludes_unavailable(pitch: &Value, response: &Value) {
+    let unavailable: Vec<&str> = ["sent_off", "injured"]
+        .iter()
+        .flat_map(|key| {
+            response[*key]
+                .as_array()
+                .expect("discipline and injury lists")
+                .iter()
+                .filter_map(Value::as_str)
+        })
+        .collect();
+    for player in pitch["players"].as_array().expect("pitch players") {
+        let id = player["player_id"].as_str().expect("player_id");
+        assert!(
+            !unavailable.contains(&id),
+            "unavailable player {id} must not appear on the pitch"
+        );
+    }
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn pause_on_events_false_simulates_the_full_segment(pool: PgPool) {
+    seed(&pool).await;
+    let token = login(&pool, "Memo", "caballo-verde-1").await;
+    acquire_host(&pool, &token).await;
+
+    let mut saw_early_key_event = false;
+    for fixture in 0..4 {
+        result(request(&pool, "match.start", start_args(&token, fixture)).await);
+        let body = result(
+            request(
+                &pool,
+                "match.resume",
+                resume_args(
+                    &token,
+                    fixture,
+                    json!({ "minutes": 15, "pause_on_events": false }),
+                ),
+            )
+            .await,
+        );
+
+        assert_eq!(body["status"], "in_play");
+        assert_eq!(
+            body["minute"], 15,
+            "continuous play must not stop early on events"
+        );
+        assert_pitch_shape(&body["pitch"], 15);
+        assert_pitch_excludes_unavailable(&body["pitch"], &body);
+
+        let new_events = body["new_events"].as_array().unwrap();
+        if new_events
+            .iter()
+            .any(|event| key_event(event) && event["minute"].as_u64().unwrap() < 15)
+        {
+            saw_early_key_event = true;
+        }
+    }
+
+    assert!(
+        saw_early_key_event,
+        "expected a goal/card/injury before minute 15 in the seeded fixtures"
+    );
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn pitch_is_present_from_kickoff_and_moves_until_finished(pool: PgPool) {
+    seed(&pool).await;
+    let token = login(&pool, "Memo", "caballo-verde-1").await;
+    acquire_host(&pool, &token).await;
+
+    let started = result(request(&pool, "match.start", start_args(&token, 0)).await);
+    assert_pitch_shape(&started["pitch"], 0);
+    let players = started["pitch"]["players"].as_array().unwrap();
+    assert_eq!(players.len(), 22);
+    assert_eq!(
+        players
+            .iter()
+            .filter(|player| player["team"] == "home")
+            .count(),
+        11
+    );
+    assert_eq!(
+        players
+            .iter()
+            .filter(|player| player["team"] == "away")
+            .count(),
+        11
+    );
+
+    let restarted = result(request(&pool, "match.start", start_args(&token, 0)).await);
+    assert_eq!(
+        started["pitch"], restarted["pitch"],
+        "starting again must return the same deterministic snapshot"
+    );
+
+    let mut previous_pitch = started["pitch"].clone();
+    for expected_minute in [15u64, 30, 45, 60, 75, 90] {
+        let body = result(
+            request(
+                &pool,
+                "match.resume",
+                resume_args(
+                    &token,
+                    0,
+                    json!({ "minutes": 15, "pause_on_events": false }),
+                ),
+            )
+            .await,
+        );
+        assert_eq!(body["minute"], expected_minute);
+        assert_pitch_shape(&body["pitch"], expected_minute);
+        assert_pitch_excludes_unavailable(&body["pitch"], &body);
+        assert_ne!(
+            body["pitch"], previous_pitch,
+            "the pitch must move as the match advances"
+        );
+        previous_pitch = body["pitch"].clone();
+
+        if expected_minute < 90 {
+            assert_eq!(body["status"], "in_play");
+        } else {
+            assert_eq!(body["status"], "finished");
+            assert_eq!(body["pitch"]["minute"], 90);
+        }
+    }
+
+    assert_eq!(live_count(&pool).await, 0);
+    assert_eq!(result_count(&pool).await, 1);
+}
+
+#[sqlx::test(migrations = "../gaffer-db/migrations")]
+async fn both_managers_receive_the_same_pitch_snapshot(pool: PgPool) {
+    seed(&pool).await;
+    let home_token = login(&pool, "Memo", "caballo-verde-1").await;
+    let away_token = login(&pool, "Visitante", "caballo-verde-1").await;
+    let away_session: String = sqlx::query_scalar(
+        "SELECT s.id FROM control.sessions s
+         JOIN control.accounts a ON a.id = s.account_id
+         WHERE a.display_name = 'Visitante'
+         ORDER BY s.created_at DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assign_seat(&pool, &away_session, 1).await;
+    acquire_host(&pool, &home_token).await;
+
+    let first = result(request(&pool, "match.start", start_args(&home_token, 0)).await);
+    let second = result(request(&pool, "match.start", start_args(&away_token, 0)).await);
+
+    assert_eq!(first["status"], "in_play");
+    assert_eq!(second["status"], "in_play");
+    assert_eq!(first["minute"], second["minute"]);
+    assert_eq!(first["pitch"], second["pitch"]);
+    assert_pitch_shape(&first["pitch"], 0);
 }
 
 #[tokio::test]
