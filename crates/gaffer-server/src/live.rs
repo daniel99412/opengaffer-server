@@ -4,7 +4,9 @@
 //! of at most 15 minutes. At any pause the manager may substitute (up to three
 //! players), change mentality and change formation; the changes apply to the
 //! next segment. A segment pauses early on a goal, red card or injury so the
-//! manager can react immediately.
+//! manager can react immediately, unless `pause_on_events` is `false` (Play
+//! mode), in which case it runs the full requested minutes. Every response
+//! carries a deterministic `pitch` snapshot for the client's 2D view.
 //!
 //! The complete resumable state lives in `world.live_matches.state_json`, so a
 //! crash between segments never loses the interactive match. Finishing is
@@ -198,6 +200,7 @@ async fn match_resume(db: &Database, args: &Value) -> Result<Value, RequestError
     let fixture_id = required_str(args, "fixture_id")?;
     let (session, _account) = crate::session::authenticate(db, token_arg(args)?).await?;
     let minutes = minutes_arg(args)?;
+    let pause_on_events = pause_on_events_arg(args)?;
 
     crate::market::ensure_world(db, world_id).await?;
 
@@ -283,7 +286,7 @@ async fn match_resume(db: &Database, args: &Value) -> Result<Value, RequestError
         },
         start_minute,
         end_minute,
-        pause_on_key_event: true,
+        pause_on_key_event: pause_on_events,
     })
     .map_err(sim_error)?;
 
@@ -386,6 +389,7 @@ fn finished_response(
         "injured": &state.state.injured,
         "formation": tactics.formation.label(),
         "mentality": tactics.mentality.label(),
+        "pitch": pitch_value(world_id, fixture, state),
         "report": report,
     })
 }
@@ -429,6 +433,27 @@ fn in_play_response(
         "injured": &state.state.injured,
         "formation": tactics.formation.label(),
         "mentality": tactics.mentality.label(),
+        "pitch": pitch_value(world_id, fixture, state),
+    })
+}
+
+/// Builds the deterministic 2D pitch snapshot for the current live state.
+fn pitch_value(world_id: &str, fixture: &Fixture, state: &LiveState) -> Value {
+    let events = all_events(state);
+    crate::pitch::pitch_snapshot(&crate::pitch::PitchContext {
+        world_id,
+        fixture_id: &fixture.id,
+        seed: state.seed,
+        minute: state.minute,
+        home_formation: state.home_tactics.formation,
+        away_formation: state.away_tactics.formation,
+        home_players: &state.home.players,
+        away_players: &state.away.players,
+        home_goals: state.state.home_goals,
+        away_goals: state.state.away_goals,
+        sent_off: &state.state.sent_off,
+        injured: &state.state.injured,
+        events: &events,
     })
 }
 
@@ -720,6 +745,16 @@ fn minutes_arg(args: &Value) -> Result<u8, RequestError> {
         )));
     }
     Ok(u8::try_from(minutes).unwrap_or(MAX_SEGMENT_MINUTES))
+}
+
+fn pause_on_events_arg(args: &Value) -> Result<bool, RequestError> {
+    match args.get("pause_on_events") {
+        None | Some(Value::Null) => Ok(true),
+        Some(Value::Bool(value)) => Ok(*value),
+        Some(_) => Err(RequestError::invalid_args(
+            "`pause_on_events` must be a boolean when present",
+        )),
+    }
 }
 
 fn parse_substitutions(args: &Value) -> Result<Vec<(String, String)>, RequestError> {

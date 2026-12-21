@@ -10,6 +10,7 @@ pub mod finances;
 pub mod live;
 pub mod market;
 pub mod offseason;
+pub mod pitch;
 pub mod service;
 pub mod session;
 pub mod tactics;
